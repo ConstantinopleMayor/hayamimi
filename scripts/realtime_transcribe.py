@@ -648,7 +648,17 @@ BOUNDARY_TAIL_CHARS = 4    # fresh characters required after the end mark
 # it is stale, so reject the candidate and let the segment close the old
 # VAD way -- later than ideal, never wrong.
 BOUNDARY_TAIL_MAX_CJK = 8
+BOUNDARY_TAIL_MAX_CJK_RZ = 32
+BOUNDARY_TAIL_MAX_CJK_RZ_STRONG = 40
 BOUNDARY_TAIL_MAX_LATIN = 20
+# Native-punctuation English models (v2/v3) produce sentence marks only after
+# their drafts have accumulated several words, and those marks can briefly
+# appear while the tail is already long. The old 20/24 character window
+# rejected most surviving candidates (test13 before tuning: flush=3,
+# stale_tail=35, stale_tail_max=151). A wider window plus the shorter native
+# lookahead below lets stable candidates reach semantic flush without changing
+# the direct-final contract.
+BOUNDARY_TAIL_MAX_LATIN_NATIVE = 80
 SPLIT_END_TOLERANCE = 1    # VAD flush may end one sample past current_segment length
 
 _STRONG_END_CHARS = "？！?!"
@@ -668,6 +678,7 @@ class BoundaryPolicy(NamedTuple):
     max_cjk_strong: int
     max_latin_period: int
     max_latin_strong: int
+    lookahead_s: float = 1.0
 
 
 BOUNDARY_POLICY_PZ = BoundaryPolicy(
@@ -677,10 +688,25 @@ BOUNDARY_POLICY_PZ = BoundaryPolicy(
 )
 BOUNDARY_POLICIES = {
     "pz": BOUNDARY_POLICY_PZ,
-    "rz": BoundaryPolicy(True, True, 8, 12, 20, 24),
+    # RZ's CT punctuation appears late in continuous Japanese speech, and
+    # Japanese has no spaces to make a short Latin-like tail. A pz-sized
+    # 8/12 window rejected every candidate on gapless test14; 32/40 keeps
+    # the CT tail usable while remaining a first-sighting gate. RZ never
+    # publishes a native final, so it still uses the pz/rz text-tail path.
+    "rz": BoundaryPolicy(True, True,
+                         BOUNDARY_TAIL_MAX_CJK_RZ,
+                         BOUNDARY_TAIL_MAX_CJK_RZ_STRONG, 20, 24, 0.5),
     "sv": BoundaryPolicy(True, True, 8, 12, 20, 24),
-    "v2": BoundaryPolicy(True, False, 8, 12, 20, 24),
-    "v3": BoundaryPolicy(True, False, 8, 12, 20, 24),
+    # Native English punctuation is less stable than pz/rz draft punctuation,
+    # but v2/v3 do not need the pz/rz CT right-context window: their final
+    # path is already direct. Use a shorter candidate window and a wider
+    # fresh-tail window so a briefly visible sentence mark can still flush.
+    "v2": BoundaryPolicy(True, False, 8, 12,
+                         BOUNDARY_TAIL_MAX_LATIN_NATIVE,
+                         BOUNDARY_TAIL_MAX_LATIN_NATIVE, 0.5),
+    "v3": BoundaryPolicy(True, False, 8, 12,
+                         BOUNDARY_TAIL_MAX_LATIN_NATIVE,
+                         BOUNDARY_TAIL_MAX_LATIN_NATIVE, 0.5),
     "omni": BoundaryPolicy(False, True, 8, 8, 20, 20),
 }
 
@@ -826,6 +852,10 @@ class SemanticSplitter:
                      source: str | None = None) -> bool:
         self._count("calls")
         policy = BOUNDARY_POLICIES.get(source or "pz", BOUNDARY_POLICY_PZ)
+        # The CLI --lookahead remains the upper bound; native-punctuation
+        # sources may use a shorter source-specific window. min() preserves
+        # an explicit lower CLI value for diagnostics and tests.
+        lookahead_s = min(self.lookahead_s, policy.lookahead_s)
         if not policy.allow_live:
             self._count("live_disabled")
             self._clear_pending()
@@ -934,7 +964,7 @@ class SemanticSplitter:
             self._count("short_tail")
             self._clear_pending()
             return False
-        if self.lookahead_s <= 0:
+        if lookahead_s <= 0:
             self._count("flush")
             self._clear_pending()
             return True
@@ -948,7 +978,7 @@ class SemanticSplitter:
             self._pending_since = audio_pos
             self._pending_prefix = prefix
             return False
-        if audio_pos - self._pending_since < self.lookahead_s:
+        if audio_pos - self._pending_since < lookahead_s:
             self._count("lookahead_wait")
             return False
         # The same text boundary survived the right-context window. The

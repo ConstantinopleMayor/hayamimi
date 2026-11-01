@@ -1613,15 +1613,15 @@ def test_flush_allows_fresh_boundary_within_tail_window():
 
 def test_boundary_policy_is_source_aware():
     assert not _flush("测试完成！" + "啊" * 12, source="pz")
-    assert _flush("测试完成！" + "啊" * 12, source="rz")
-    assert not _flush("测试完成！" + "啊" * 13, source="rz")
-    assert _flush("测试完成！" + "啊" * 12, source="sv")
-    assert not _flush("测试完成。" + "啊" * 9, source="rz")
-    assert _flush("测试完成。" + "啊" * 8, source="rz")
+    assert _flush("测试完成！" + "啊" * 40, source="rz")
+    assert not _flush("测试完成！" + "啊" * 41, source="rz")
+    assert _flush("测试完成。" + "啊" * 32, source="rz")
+    assert not _flush("测试完成。" + "啊" * 33, source="rz")
 
-    assert _flush("Done?" + " " + "x" * 24, source="v2")
-    assert _flush("Done?" + " " + "x" * 24, source="v3")
-    assert not _flush("Done?" + " " + "x" * 25, source="v2")
+    assert _flush("Done." + " " + "x" * 80, source="v2")
+    assert _flush("Done?" + " " + "x" * 80, source="v3")
+    assert not _flush("Done." + " " + "x" * 81, source="v2")
+    assert not _flush("Done?" + " " + "x" * 81, source="v3")
     assert not _flush("Done?" + " " + "x" * 21, source="pz")
     assert _flush("Done?" + " " + "x" * 20, source="pz")
 
@@ -1629,6 +1629,36 @@ def test_boundary_policy_is_source_aware():
     assert not splitter.should_flush("测试完成。明天要开会", 3.0, 10.0,
                                      source="omni")
     assert splitter.counters["live_disabled"] == 1
+
+
+def test_native_latin_policy_uses_short_lookahead():
+    """v2/v3 native punctuation may use 0.5s right context while pz keeps 1s."""
+    splitter = SemanticSplitter(lookahead_s=1.0)
+    text = "Done. Next"
+    assert not splitter.should_flush(text, 3.0, 10.0, source="v2")
+    assert not splitter.should_flush(text, 3.0, 10.49, source="v2")
+    assert splitter.should_flush(text, 3.0, 10.5, source="v2")
+
+    splitter = SemanticSplitter(lookahead_s=1.0)
+    assert not splitter.should_flush(text, 3.0, 10.0, source="v3")
+    assert not splitter.should_flush(text, 3.0, 10.49, source="v3")
+    assert splitter.should_flush(text, 3.0, 10.5, source="v3")
+
+    splitter = SemanticSplitter(lookahead_s=1.0)
+    assert not splitter.should_flush("测试完成。明天要开会", 3.0, 10.0,
+                                     source="pz")
+    assert not splitter.should_flush("测试完成。明天要开会", 3.0, 10.5,
+                                     source="pz")
+    assert splitter.should_flush("测试完成。明天要开会", 3.0, 11.0,
+                                 source="pz")
+
+    splitter = SemanticSplitter(lookahead_s=1.0)
+    assert not splitter.should_flush("テスト完了。次の文章です", 3.0, 10.0,
+                                     source="rz")
+    assert not splitter.should_flush("テスト完了。次の文章です", 3.0, 10.49,
+                                     source="rz")
+    assert splitter.should_flush("テスト完了。次の文章です", 3.0, 10.5,
+                                 source="rz")
 
 
 def test_build_stamp_names_dir_and_newest_mtime():
