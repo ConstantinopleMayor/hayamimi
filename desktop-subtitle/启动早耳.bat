@@ -123,14 +123,18 @@ popd
 echo.
 echo Subtitle window controls:
 echo   Pin button          toggle title-bar auto-hide (pinned = always shown)
-echo   Lock button         toggle click-through (draggable vs pass-through)
-echo   Gear button         open settings menu (font size / font family / quit)
+echo   Lock button         toggle click-through (locked = pass-through, unlocked = draggable)
+echo   Gear button         open settings panel (model / font / rows / API / quit)
 echo   API/Local button    switch translation channel (local MT vs OpenAI API)
 echo   Audio button        cycle audio source: mic / speaker loopback / both
-echo   Top sliders         subtitle backdrop opacity / window width
-echo   Left-drag           move the window (while lock is ON)
+echo   Top slider          subtitle backdrop opacity (drag the thumb)
+echo   Window edges        drag width or height (height adjusts visible rows)
+echo   Left-drag           move the window (while unlocked / interactive)
+echo   Ctrl+Alt+S          open/close settings panel
+echo   Ctrl+Alt+B          toggle title-bar auto-hide
 echo   Ctrl+Alt+D          quick toggle click-through
-echo   Esc                 quit subtitle window
+echo   Ctrl+Alt+L          cycle translation language (ZH/EN/KO/OFF)
+echo   Title-bar X         quit subtitle window
 echo.
 echo To stop the server: close the "hayamimi server" console window.
 echo ============================================

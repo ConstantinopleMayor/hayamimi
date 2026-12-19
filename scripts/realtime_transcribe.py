@@ -686,16 +686,22 @@ BOUNDARY_POLICY_PZ = BoundaryPolicy(
     BOUNDARY_TAIL_MAX_CJK, BOUNDARY_TAIL_MAX_CJK,
     BOUNDARY_TAIL_MAX_LATIN, BOUNDARY_TAIL_MAX_LATIN,
 )
+BOUNDARY_POLICY_JA = BoundaryPolicy(
+    True, True,
+    BOUNDARY_TAIL_MAX_CJK_RZ,
+    BOUNDARY_TAIL_MAX_CJK_RZ_STRONG, 20, 24, 0.5,
+)
 BOUNDARY_POLICIES = {
     "pz": BOUNDARY_POLICY_PZ,
-    # RZ's CT punctuation appears late in continuous Japanese speech, and
-    # Japanese has no spaces to make a short Latin-like tail. A pz-sized
-    # 8/12 window rejected every candidate on gapless test14; 32/40 keeps
-    # the CT tail usable while remaining a first-sighting gate. RZ never
-    # publishes a native final, so it still uses the pz/rz text-tail path.
-    "rz": BoundaryPolicy(True, True,
-                         BOUNDARY_TAIL_MAX_CJK_RZ,
-                         BOUNDARY_TAIL_MAX_CJK_RZ_STRONG, 20, 24, 0.5),
+    # Japanese punctuation from the external CT model appears late in
+    # continuous speech, and Japanese has no spaces to make a short
+    # Latin-like tail. A pz-sized 8/12 window rejected every candidate on
+    # gapless test14; 32/40 keeps the CT tail usable while remaining a
+    # first-sighting gate. Both Japanese models publish text tails: rz has
+    # no native punctuation, and pja's native marks are stripped before the
+    # same external punctuation pass.
+    "rz": BOUNDARY_POLICY_JA,
+    "pja": BOUNDARY_POLICY_JA,
     "sv": BoundaryPolicy(True, True, 8, 12, 20, 24),
     # Native English punctuation is less stable than pz/rz draft punctuation,
     # but v2/v3 do not need the pz/rz CT right-context window: their final
@@ -1242,8 +1248,8 @@ def _split_sentence_tail(text: str) -> tuple[str, str]:
     """Split a final into complete sentences and its still-open last sentence.
 
     The final's terminal mark is deliberately not trusted as completion:
-    pz/rz produce unpunctuated text and the punctuation model puts one on
-    every decode, even when the audio stops mid-clause. Keeping the last
+    pz/rz/pja produce unpunctuated text and the punctuation model puts one
+    on every decode, even when the audio stops mid-clause. Keeping the last
     sentence back lets the next segment add the missing right context before
     it is shown. Native-punctuation sources (v2/v3/sv) bypass this helper
     and publish every sentence immediately; the ASCII-period recognizer here
@@ -1356,7 +1362,8 @@ def _publish_final(text: str, lang: str, tier: str, speaker: str,
     stats.last_final_text = text
     if len(text.strip("。！？!?…，,、 .")) < 2:
         stats.short_finals += 1
-    seq = next(_UTT_SEQ)
+    with _UTT_SEQ_LOCK:
+        seq = next(_UTT_SEQ)
     print(f"[final] seq={seq} text={text}", flush=True)
     if printer.server is not None:
         printer.server.final(text, lang, speaker, latency_ms, tier, seq=seq)
@@ -1425,7 +1432,7 @@ def drain_segments(vad, sample_rate: int, asr: RoutedASR, stats: SessionStats,
         if state is not None and state.tail:
             if no_tail or (state.tail_lang and state.tail_lang != result["lang"]):
                 # Native-punctuation models never consume a held tail: a
-                # leftover tail came from an earlier pz/rz segment, so publish
+                # leftover tail came from an earlier pz/rz/pja segment, so publish
                 # it first and start the current segment cleanly. Also keep
                 # the existing language-boundary split.
                 _flush_sentence_tail(state, printer, translator_worker, stats,
@@ -1664,7 +1671,7 @@ def apply_lid_mode(asr: "RoutedASR", spec: str) -> dict:
     pin cannot route to (see RoutedASR.set_forced_model); "auto" rebuilds
     LID and reloads the default set in the background.
 
-    Model codes are validated against MANUAL_MODELS (pz/rz/v2/sv/v3/omni).
+    Model codes are validated against MANUAL_MODELS (pz/rz/pja/v2/sv/v3/omni).
     A legacy language code (zh/ja/en/ko/yue, the 24 Parakeet-v3 European
     codes, omni) is migrated through LEGACY_LANG_MODEL so an old panel or
     lid_mode.json keeps working.
@@ -1774,7 +1781,17 @@ class TranslationWorker:
             return
         self._closed = True
         self._q.put(_WORKER_STOP)
-        self._partial_q.put(_WORKER_STOP)  # polled within ~50ms; never blocks long
+        # Drain any pending draft first so putting the sentinel into the
+        # maxsize=1 queue cannot block behind a slow API call.
+        while True:
+            try:
+                self._partial_q.get_nowait()
+            except queue.Empty:
+                break
+        try:
+            self._partial_q.put_nowait(_WORKER_STOP)
+        except queue.Full:
+            self._partial_q.put(_WORKER_STOP)
         self._final_thread.join()
         self._partial_thread.join()
 
@@ -2466,7 +2483,7 @@ def main():
                          "The individual --lang-switch-guard/--lid-switch-confirm flags below "
                          "still override the preset's values when passed explicitly.")
     ap.add_argument("--model", choices=list(MANUAL_MODELS), default=None,
-                    help="with --mode single: pin this ASR model (pz/rz/v2/sv/v3/omni) and "
+                    help="with --mode single: pin this ASR model (pz/rz/pja/v2/sv/v3/omni) and "
                          "release every other one; output language is derived from the "
                          "model's own detection. Replaces the language-level --lang pin.")
     ap.add_argument("--lang", metavar="CODE", default=None,
@@ -2650,7 +2667,9 @@ def main():
                                        lambda: refiner)
             elif line in ("quit", "exit"):
                 print("[cmd] bye", file=sys.stderr, flush=True)
-                raise SystemExit(0)
+                import _thread
+                _thread.interrupt_main()
+                return
 
     threading.Thread(target=hot_commands, args=(translator_worker,), daemon=True).start()
 
@@ -2753,6 +2772,8 @@ def main():
             refiner.close()
         translator_worker.close()
         asr.close()
+        if server is not None:
+            server.shutdown()
 
 
 if __name__ == "__main__":

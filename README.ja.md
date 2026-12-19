@@ -3,7 +3,7 @@
 [![tests](https://github.com/ConstantinopleMayor/hayamimi/actions/workflows/test.yml/badge.svg)](https://github.com/ConstantinopleMayor/hayamimi/actions/workflows/test.yml) [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE) [![release](https://img.shields.io/github/v/release/ConstantinopleMayor/hayamimi)](https://github.com/ConstantinopleMayor/hayamimi/releases)
 
 **CPUだけで動くリアルタイム多言語音声認識。** GPUもクラウドAPIも使わず、メモリ2GB未満で、
-ライブ字幕からブラウザ表示、話者ラベル、翻訳字幕まで動きます。
+ライブ字幕からデスクトップ字幕ウィンドウ、ブラウザダッシュボード、話者ラベル、翻訳字幕まで動きます。
 
 English README is at [README.en.md](README.en.md). 中文版は [README.md](README.md)。
 
@@ -30,10 +30,13 @@ CPUだけでリアルタイム音声認識をやろうとすると、普通はWh
 | 高速確定 | 話し終えてから約100msで確定文が出る（日本語。他言語は`docs/GOALS.md`参照） |
 | 二段パス補正 | 2秒の無音後、直近の発話群を一括再デコードし高精度な「清書」トランスクリプトを生成（実放送ja CER 15.5%→12.0%） |
 | 話者ラベル | `--speakers`でCAM++話者埋め込みを使いS1/S2/...とタグ付け（ターンテイキング方式、フル話者分離ではない） |
-| 翻訳 | `--translate en,zh,ko,es,...`で日本語行をリアルタイム翻訳（en=FuguMT。それ以外はモデルの語彙が対応していれば任意のM2M-100ターゲット言語コードを受け付ける。zh/ko/esは品質を実測済み、詳細はdocs/TRANSLATE_M2M.md） |
+| ローカル翻訳 | `--translate en,zh,ko,es,...`で日本語行をリアルタイム翻訳（en=FuguMT、その他=M2M-100。zh/ko/esは品質を実測済み、詳細は`docs/TRANSLATE_M2M.md`） |
+| API 翻訳 | `--translate api:zh,api:en,...`（または`api`）で認識行をOpenAI互換エンドポイント（Ollama / LM Studio / OpenAI / vLLM / SiliconFlow等）へ送信し、**任意の源言語**を翻訳 |
 | ホットワード/置換辞書 | `--hotwords`で固有名詞認識を強化（現状jaルートには効果なし。既知の制限を参照）、`--replace`は事後の検索置換でどのルートでも有効 |
 | OBSオーバーレイ+ダッシュボード | `--serve`でローカルHTTPサーバーを起動、ブラウザソースオーバーレイとライブダッシュボードを提供 |
-| ネットワーク音声入力 | `--input ws`でWebSocket経由のマイク音声（スマホ、ESP32/スタックチャン等）を受け付け、`--serve`のダッシュボード/オーバーレイにもそのまま流れる |
+| デスクトップ字幕ウィンドウ | 独立したElectronアプリ（`desktop-subtitle/`）：透過・最前面・クリックスルー・固定行数表示・設定パネル（モデル固定 / 翻訳API / 思考モード） |
+| ネットワーク音声入力 | `--input ws`でWebSocket経由のマイク音声（スマホ、ESP32/スタックチャン等）を受け付け、同じパイプラインで処理 |
+| PC再生音声ループバック | `--input speaker`でPCから鳴っている音声を文字起こし（WASAPIループバック、Windowsのみ）。`--input mix`でマイクと合成 |
 | メモリ上限管理 | LRUモデル退避で常駐モデルを上限内（既定<2GB）に制御 |
 | CPUのみ | すべてのモデルがsherpa-onnx経由の量子化ONNXとして動作。GPU・PyTorch不要 |
 
@@ -44,43 +47,26 @@ CPUだけでリアルタイム音声認識をやろうとすると、普通はWh
 - **`http://localhost:8833/dashboard`**: ライブダッシュボード。発話中のテキスト、
   確定した行（言語バッジと話者、行ごとの応答時間つき）、その下に翻訳、右側に清書版の
   トランスクリプトが流れます。
-- **`http://localhost:8833/`**: OBS用のシンプルなオーバーレイ。OBSのブラウザソースに
-  このURLを入れると配信画面に字幕が載ります。確定行と発話中の行は別の行として
-  表示され、`?show=final` / `?show=partial` を付けるとどちらか片方だけになるので、
-  OBS上で別ソースとして自由に配置できます。
+- **`http://localhost:8833/`**: OBS用のシンプルなオーバーレイ。`?show=final` / `?show=partial`
+  を付けるとどちらか片方だけになるので、OBS上で別ソースとして自由に配置できます。
 - **`http://localhost:8833/transcript`**: 清書トランスクリプトだけを流すページ。
 
 ![dashboard](docs/images/dashboard.png)
 
-## ネットワーク音声入力
-
-`--input ws`を付けると、ローカルマイクの代わりにWebSocket経由で音声を受け付ける
-モードになります。スマホやESP32ベースのスタックチャンからマイク音声をLAN越しに
-送って、hayamimiの通常パイプラインでそのまま文字起こしできます。
-
-```bash
-.venv/Scripts/python scripts/realtime_transcribe.py --input ws --serve
-# -> ws://<host>:8766/ingest が音声を受け付け、http://localhost:8833/dashboard に結果が出る
-```
-
-プロトコル: `/ingest`に接続し、最初にJSONテキストフレームを1通送ります
-（`{"sr": 16000, "format": "pcm_s16le", "channels": 1}`）。以降は生の
-`pcm_s16le`音声をバイナリフレームで連続送信します。16kHz以外はサーバー側で
-リサンプリングし、ダッシュボードのSSEストリームと同じpartial/final/translation/refine
-のJSONイベントを返すので、クライアント側で独自に字幕表示することもできます。
-音声を送るクライアントは同時に1本だけ受け付けます。`scripts/ws_mic_client.py`は
-外部ライブラリ不要の参照クライアント（wavファイルを実時間ペースで送信）で、
-スマホ/ESP32クライアントを作るときのテンプレートにもなります。
-
 ## 動作環境
 
-Python 3.11–3.12（64bit）と、PATHの通ったffmpegが必要です。開発と検証は**Windows 11**で行いました。
-使っているランタイムはどれもクロスプラットフォームなのでmacOS/Linuxでも動くはずですが、
-実機での通し確認はまだできていません。動いた・動かなかったの報告を歓迎します。
+- **OS**: Windows 10/11（主要開発・検証環境）。macOS/Linuxもランタイムはクロスプラットフォームですが、CIでの実機通し検証は未実施です。
+- **Python**: 3.11–3.12（64bit）
+- **ディスク**: フルモデル約 **4.1GB** / `--minimal` 約 **1.1GB**
+- **メモリ**: 常駐 <2GB（`--max-resident 3`既定；`--max-resident 2`で約1.35GB）
+- **Node.js**: デスクトップ字幕ウィンドウを自前でビルドする場合のみ必要（Release配布版なら不要）
 
 ## クイックスタート
 
 ```bash
+git clone https://github.com/ConstantinopleMayor/hayamimi.git
+cd hayamimi
+
 python -m venv .venv
 
 # Windows
@@ -92,51 +78,132 @@ python -m venv .venv
 .venv/bin/python scripts/download_models.py
 
 # マイクからリアルタイム認識
-.venv/Scripts/python scripts/realtime_transcribe.py     # Windows
-.venv/bin/python scripts/realtime_transcribe.py          # macOS/Linux
+.venv\Scripts\python scripts\realtime_transcribe.py
+
+# PC再生音声（通話・動画など）を文字起こし -- Windowsのみ
+.venv\Scripts\python scripts\realtime_transcribe.py --input speaker
+
+# マイク + PC再生音声（会議メモ向け）
+.venv\Scripts\python scripts\realtime_transcribe.py --input mix
 
 # ダッシュボード + OBSオーバーレイ付き
-.venv/Scripts/python scripts/realtime_transcribe.py --serve
+.venv\Scripts\python scripts\realtime_transcribe.py --serve
 # -> ブラウザで http://localhost:8833/dashboard を開く
 ```
 
-`scripts/download_models.py`は約3.1GB分のモデルを`models/`（git管理外）にダウンロードします。
-`--minimal`を付けると日本語と英語だけの約1.1GB構成になります。
+`scripts/download_models.py`は約4.1GB分のモデル（オプションのParakeet jaとParakeet TDT v2を含む）を
+`models/`（git管理外）にダウンロードします。`--minimal`を付けると日本語と英語コアだけの
+約1.1GB構成になります（ReazonSpeech、whisper-tiny、Silero VAD、日本語句読点）。
 各モデルのライセンスは`THIRD_PARTY_NOTICES.md`にまとめてあります。
 
-**中国語ルーティング**: `asr_engine.py`は`zh`を`sherpa-onnx-paraformer-zh-2024-03-09`（普通話のzh+enバイリンガル版、vocab8358）にルーティングします。英語は単語単位で出力され、中国語の数字はパイプラインがアラビア数字に復元します（百分之十七→17%）。`sherpa-onnx-paraformer-zh-int8-2025-10-07`（四川方言ファインチューン版）は英語を文字単位に分解し（"d e p c k"）、数字を漢字表記にするため使用しないでください。`download_models.py`が正しいモデルを取得します。
+Windowsでは **`desktop-subtitle\启动早耳.bat`** をダブルクリックしてサーバーと字幕ウィンドウを一括起動、
+**`desktop-subtitle\停止早耳.bat`** で一括停止することもできます。ログは
+`%TEMP%\hayamimi-serve.log` / `hayamimi-serve.err.log` に出力されます。
+
+**中国語ルーティング**: `asr_engine.py`は`zh`を`sherpa-onnx-paraformer-zh-2024-03-09`（普通話のzh+enバイリンガル版、vocab8358）にルーティングします。
+後処理は CJK漢数字ITN（`itn_cjk.py`）→ 句読点復元（`punct_zh.py`、CT-Transformer int8）→ `--replace`（中国語数字・ASCIIスペース正規化含む）の順で実行されます。
+
+## デスクトップ字幕ウィンドウ (`desktop-subtitle/`)
+
+![desktop subtitle](docs/images/desktop-subtitle.png)
+
+OBS不要でデスクトップ上に直接ライブ字幕を重ねる透過・最前面ウィンドウです。
+既定では翻訳オフ（ボタンで `ZH / EN / KO / OFF` 切り替え）、原文＋訳文の2行固定ビューポート表示（超過分は内側でスクロール）。
+
+**一番簡単な使い方（Node.js不要）**:
+
+1. [GitHub Releases](https://github.com/ConstantinopleMayor/hayamimi/releases) から
+   `hayamimi-subtitle-0.4.1-win-x64.7z`（`.zip`も同梱）をダウンロード
+2. ソースフォルダ内の `desktop-subtitle\` 直下に**すべて展開**（ネストさせたりexe単体をコピーしないこと）
+3. `desktop-subtitle\早耳字幕.exe` をダブルクリック
+
+起動時に `http://127.0.0.1:8833/` を確認し、サーバーが起動していなければ自動でバックグラウンド起動します
+（すでに起動済みの場合はそのまま接続）。ウィンドウを閉じる（✕ / パネルの「退出字幕窗」）と、
+**このウィンドウ自身が起動したサーバーだけ**を停止します（外部起動したサーバーは維持されます）。
+
+**自前ビルド（Node.jsが必要）**:
+
+```bash
+cd desktop-subtitle
+npm install
+npm run dist
+```
+
+`dist/hayamimi-subtitle-0.4.1-win-x64.7z` と内部 `.zip` を生成し、`desktop-subtitle\` 直下にフラット配置します。
+
+**主な操作**:
+
+| 操作 | 内容 |
+|---|---|
+| 鍵アイコン | クリックスルー切替（ドラッグ可能 / 透過クリック） |
+| ピンアイコン | タイトルバー自動非表示のオン/オフ（ピン留めで常時表示） |
+| 歯車アイコン | 設定パネルを開く/閉じる |
+| ZH / EN / KO / OFF | 翻訳先言語の切替 |
+| マイク / スピーカー / 両方 | 音声入力元の切替（切替時はエンジン再起動、約15〜30秒。スピーカー/両方ともWindowsのみ） |
+| API / 本地 | 翻訳チャネルの切替（OpenAI互換API / ローカルモデル） |
+| 双语 / 译文 | 表示モード切替（原文＋訳文 / 訳文のみ） |
+| 上部スライダー | 背景カード不透明度（0–60%）；幅・表示行数はウィンドウ端ドラッグで調整 |
+| `Ctrl+Alt+D` / `Ctrl+Alt+L` / `Ctrl+Alt+S` / `Ctrl+Alt+B` | クリックスルー / 言語 / 設定パネル / タイトルバー常駐 |
+
+**設定パネル**（歯車アイコンで開閉、`Esc` / ✕ で閉じる）:
+
+![settings panel](docs/images/settings-panel.png)
+
+- **字幕スタイル**: フォントサイズ9段階、表示行数1–6行（原文・訳文共通）、フォント12種、太字、影・細縁取り・重墨縁取り、文字不透明度
+- **翻訳**: 目標言語、チャネル（ローカルモデル / OpenAI API）、表示モード
+- **翻訳API（OpenAI互換）**: Base URL / モデル / APIキーを入力し「保存并测试」で疎通確認してからプロジェクトルートの `openai_translate.json` にマージ保存（再起動不要で即反映）。`enable_thinking` の3状態（既定＝送信しない / オン / オフ）と文脈翻訳（`context_n`）のトグルにも対応
+- **認識モデル**: 自動切替（whisper-tiny判定 + SenseVoice確認；日本語は既定で **ReazonSpeech**）、または単一モデル固定（`Paraformer` / `ReazonSpeech` / `Parakeet ja` / `Parakeet v2` / `SenseVoice` / `Parakeet v3` / `Omnilingual`）。固定すると他のモデルとLIDを解放し約1.4GBメモリを節約できます。選択はプロジェクトルートの `lid_mode.json` に保存されます。
+- **背景とウィンドウ**: 背景不透明度プリセット、クリックスルー
+
+## 翻訳設定 & 実行時ホットスイッチ
+
+- **ローカルモデル**: `--translate zh` / `en` / `ko` / ...（日本語ソースのみ。`en` は FuguMT、他は M2M-100）。
+- **OpenAI互換API**: `api:` プレフィックスで任意の源言語を翻訳。設定パネルからの保存を推奨しますが、
+  `openai_translate.example.json` を `openai_translate.json` にコピーして手動設定することもできます。
+
+サーバー稼働中に再起動なしで切り替える方法:
+
+1. **コンソール入力**: `translate en,zh,ko` / `translate api:zh` / `translate off` / `quit`
+2. **HTTP API**: `POST /api/translate`（例: `{"langs": "api:zh"}` / `{"langs": ""}`）。毎回 `openai_translate.json` を再読み込みします。
+
+## ネットワーク音声入力 & スピーカー出力ループバック
+
+```bash
+# WebSocket受信（スマホ / ESP32 等）
+.venv\Scripts\python scripts\realtime_transcribe.py --input ws --serve
+# -> ws://<host>:8766/ingest にJSONハンドシェイク後、pcm_s16le バイナリを送信
+```
+
+`--input speaker` / `--input mix` は `soundcard` の WASAPI ループバックを使用（Windowsのみ）。
+エコーキャンセルは無いため、通話時はヘッドホンの使用を推奨します。
 
 ## CLIリファレンス
 
-フラグはすべて`scripts/realtime_transcribe.py`のものです。
+主要フラグ（`scripts/realtime_transcribe.py`）:
 
 | フラグ | 既定値 | 説明 |
 |---|---|---|
-| `--wav PATH` | マイク入力 | マイクの代わりに16kHzモノラルWAVファイルからのストリーミングをシミュレート |
-| `--no-realtime` | オフ | `--wav`使用時、チャンク間でスリープしない（高速バッチ処理） |
-| `--input {mic,wav,ws}` | mic、`--wav`指定時はwav | 音声入力元。`ws`はネットワーク経由で音声を受け付ける（上記参照） |
-| `--ws-host HOST` | `0.0.0.0` | `--input ws`の`/ingest`エンドポイントのバインドホスト |
-| `--ws-port PORT` | 8766 | `--input ws`の`/ingest`エンドポイントのポート |
+| `--wav PATH` | マイク入力 | 16kHzモノラルWAVファイルからストリーミングをシミュレート |
+| `--no-realtime` | オフ | `--wav`使用時、チャンク間でスリープしない |
+| `--input {mic,wav,ws,speaker,mix}` | mic | 音声入力元 |
+| `--mic-device NAME` / `--speaker-device NAME` | システム既定 | デバイス名の部分一致指定 |
+| `--list-audio-devices` | オフ | 音声デバイス一覧を表示して終了 |
+| `--ws-host HOST` / `--ws-port PORT` | `0.0.0.0` / `8766` | `--input ws` の待受設定 |
 | `--threads N` | 4 | モデルごとの推論スレッド数 |
-| `--no-partial` | オフ | 発話中の速報字幕を無効化 |
-| `--min-silence SEC` | 0.35 | 発話終了とみなす無音時間。小さいほど確定が速くなるが分割も増える |
-| `--max-speech SEC` | 12.0 | 連続発話がこの秒数を超えたら強制的に確定させる |
-| `--max-resident N` | 3 | tier0以外で常駐させるモデル数の上限（LRU退避）。`0`以下で無制限 |
-| `--serve [PORT]` | オフ、8833 | `http://localhost:PORT`でダッシュボード+OBSオーバーレイを配信 |
-| `--no-refine` | オフ | 発話群の二段パス再デコードを無効化 |
-| `--transcript PATH` | なし | 清書済みトランスクリプト行をこのファイルに追記 |
-| `--hotwords PATH` | なし | 固有名詞側にデコードを寄せるホットワード一覧（1行1語）。**現状jaルートには効果なし**（ReazonSpeechのbyte-level BPEなtokens.txtはエンコードできず、起動時に失敗数を警告表示）。jaの固有名詞には`--replace`を使ってください |
-| `--replace PATH` | なし | ユーザー辞書。`誤=正`形式、1行1組。全出力に適用 |
-| `--lang-switch-guard SEC` | 2.0 | この秒数未満の新言語判定はノイズとみなす：スイッチ確定（`--lid-switch-confirm`参照）には一切カウントされず、空デコード時のomnilingualフォールバックも抑制する（`0`で無効） |
-| `--lid-switch-confirm N` | 2 | セッション言語を実際に切り替えるのに必要な、連続した新言語判定の回数（各判定は`--lang-switch-guard`秒以上）。大きくするほど切り替えが粘る |
-| `--speakers` | オフ | 発話に話者ID（S1, S2, ...）をラベル付け |
-| `--translate [LANGS]` | オフ、`en` | 日本語行をカンマ区切りの言語に翻訳。`en`は専用のFuguMTモジュール、それ以外（`zh`/`ko`/`es`/`fr`など）はモデルの語彙が対応していれば受け付ける。`zh`/`ko`/`es`以外は品質未実測の旨をnoteで表示、詳細はdocs/TRANSLATE_M2M.md |
+| `--en-tier {v2,v3}` | v2 | 英語ルーティングモデル（既定v2、v3は欧州多言語モデル） |
+| `--serve [PORT]` | オフ、8833 | ダッシュボード+OBSオーバーレイを配信 |
+| `--translate [LANGS]` | オフ | カンマ区切り目標言語（`api:`でOpenAI互換API） |
+| `--speakers` | オフ | 話者ID（S1, S2, ...）を付与 |
+| `--hotwords PATH` / `--replace PATH` | なし | ホットワード（jaルートでは現在無効）/ 置換辞書 |
+
+デスクトップ字幕ウィンドウ（`desktop-subtitle/main.js` / `早耳字幕.exe`）は別フラグ（`--url`, `--size`, `--rows`, `--bg`, `--mode`, `--lang`, `--bold`, `--text-shadow`, `--text-stroke`, `--text-ink`, `--text-opacity`等）を受け付けます。
+バックエンドの完全な一覧は `scripts/realtime_transcribe.py --help` を参照してください。
 
 ## アーキテクチャ
 
 ```
                           ┌─────────────┐
-  マイク/wav ───────────▶ │ Silero VAD  │  0.35秒終端検出 + 0.8秒プリロール
+  マイク/wav/speaker ──▶ │ Silero VAD  │  0.35秒終端検出 + 1.0秒プリロール
                           └──────┬──────┘
                                  │ 発話セグメント
                                  ▼
@@ -147,13 +214,12 @@ python -m venv .venv
                                  │ 言語タグ
                  ┌───────────────┼────────────────┬─────────────┬──────────────┐
                  ▼               ▼                ▼             ▼              ▼
-             ┌───────┐      ┌─────────┐      ┌──────────┐  ┌─────────┐   ┌──────────┐
-             │  ja   │      │   zh    │      │  ko/yue  │  │ en + 24 │   │  約1600  │
-             │Reazon │      │Paraformer│      │SenseVoice│  │欧州言語 │   │  その他  │
-             │Speech │      │   -zh   │      │  small   │  │Parakeet │   │Omnilingual│
-             │Zipform│      │         │      │          │  │TDT v3   │   │  ASR     │
-             └───┬───┘      └────┬────┘      └────┬─────┘  └────┬────┘   └────┬─────┘
-                 └───────────────┴────────────────┴─────────────┴─────────────┘
+             ┌───────┐      ┌──────────┐      ┌──────────┐  ┌──────────┐   ┌───────────┐
+             │  ja   │      │    zh    │      │  ko/yue  │  │ en + 24  │   │   約1600  │
+             │Reazon │      │Paraformer│      │SenseVoice│  │ 欧州言語  │   │   その他  │
+             │Speech │      │   -zh    │      │  small   │  │ Parakeet │   │Omnilingual│
+             └───┬───┘      └────┬─────┘      └────┬─────┘  └────┬─────┘   └─────┬─────┘
+                 └───────────────┴─────────────────┴─────────────┴───────────────┘
                                                 │
                     速報字幕（約0.5秒ごと）        │   確定（発話終了から約0.1秒）
                      ◀───────────────────────────┴───────────────────────▶
@@ -161,23 +227,23 @@ python -m venv .venv
                           ┌─────────────────────┼─────────────────────┐
                           ▼                     ▼                     ▼
                  ┌────────────────┐   ┌──────────────────┐   ┌────────────────┐
-                 │ 日本語句読点付与  │   │ 話者ラベリング      │   │  翻訳           │
-                 │ (BERT復元)      │   │ (CAM++, --speakers)│   │ (FuguMT/M2M-100)│
+                 │ 句読点復元       │   │ 話者ラベリング      │   │  翻訳           │
+                 │ (ja/zh restore)│   │ (CAM++, --speakers)│   │ (ローカル/API)   │
                  └────────────────┘   └──────────────────┘   └────────────────┘
                                                 │
                        2秒無音: 直近の発話群を一括再デコード（二段パス補正）
                                                 │
                                                 ▼
-                            ダッシュボード / OBSオーバーレイ / トランスクリプトファイル
+                    ダッシュボード / OBSオーバーレイ / デスクトップ字幕ウィンドウ
 ```
 
-モデルは最初に必要になったときに読み込みます。上限（`--max-resident`）を超えたら
-長く使っていないものから外すので、何か国語話してもメモリは上限を超えません。
+モデル上限（`--max-resident`）を超えると長く使っていないモデルからLRU退避します。
+自動モードの日本語は ReazonSpeech（`rz`）で、Parakeet ja（`pja`）は設定パネルから手動選択可能です（ReazonSpeech欠落時のフォールバックとしても動作）。
 
 ## 実測パフォーマンス
 
-本番と同じ経路（言語判定からデコード、日本語の句読点付与まで）を、実音声のクリップ単位で
-採点した結果です。`en`はWER、それ以外はCER。測り方の詳細は`docs/SCORECARD.md`にあります。
+本番と同じ経路（言語判定→デコード→句読点付与）を実音声クリップ単位で採点した結果です。
+`en`はWER、それ以外はCER。詳細は`docs/SCORECARD.md`にあります。
 
 | 言語 | クリップ数 | LID正解率 | ルート | 平均誤り率 | 平均RTF |
 |---|---|---|---|---|---|
@@ -187,81 +253,34 @@ python -m venv .venv
 | ko | 12 | 12/12 | SenseVoice | 8.1% | 0.062 |
 | yue | 12 | 12/12 | SenseVoice | 6.1% | 0.061 |
 
-どの言語もCPU単体で実時間の9〜16倍の速さです。開発中に何を試して何を捨てたかは、
-30回分の改善記録ごと`docs/BENCHMARKS.md`に残してあります。
-
-主な実測値:
-
-- **日本語CER 5.8%**（ビームサーチ使用時）。同じ実放送音声で`whisper-large-v3-turbo`は13.8%。
-- **確定までの平均が約100ms**（日本語、句読点込み）。5言語混在で全機能を有効にしても平均236ms。
-- **メモリ2GB未満**（`--max-resident 3`のとき）。`--max-resident 2`なら1.35GB。
+> 15本の実放送日本語A/B比較では、ReazonSpeech（`2025-01-17`）のmicro CERが **6.19%**（RTF 0.0216、RSS約196MB）で、
+> Parakeet jaの **23.02%**（RTF 0.0585、RSS約710MB）を大きく上回ったため、自動モードの既定はReazonSpeechとしています。
 
 ## 既知の制限
 
-- **1文の中に複数言語が混ざる発話には対応していません。** 発話1つにつき言語を1つ選ぶ方式のため、
-  日本語の文に英語フレーズが挟まると、そこが化けるか消えます。文単位で言語が切り替わる分には
-  問題なく追従します（通訳が日英交互に話すような場面は得意です）。
-- **効果音やBGMの直後の短い発話は、言語判定を外すことがあります。** ガード機構
-  （`--lang-switch-guard`と`--lid-switch-confirm`の組み合わせ）である程度抑えていますが、
-  判定と文字化けが偶然「別言語っぽく」揃ってしまうケースは死角として残っています。
-  どの程度外すかは`docs/BENCHMARKS.md`のイテレーション#29に実測があります。
-  `--lid-switch-confirm 1 --lang-switch-guard 0`でこの粘着ヒステリシスを完全に
-  無効化できます（判定ごとに即切り替え）。ノイズ耐性と引き換えに応答性を最大化する設定で、
-  ロック機構自体が自分のセットアップに合っているか検証したいときに使えます。
-- **セッションの最初の発話は、必ずSenseVoiceで確認してから言語を決めます**
-  （`docs/NOISE.md`の二重判定ポリシー節を参照）。これにより、whisper-tinyの
-  ブートストラップ誤判定が対応モデルの無い言語へセッションを丸投げすることは
-  なくなりました。SenseVoice対応5言語（ja/en/zh/ko/yue）以外（欧州語や`--minimal`
-  未対応言語）は、`--lang-switch-guard`長のセグメントが`--lid-switch-confirm`回
-  連続するまでセッション言語として確定しないため、正当な欧州語セッションも
-  起動直後は即決ではなく少し遅れて確定します。
-- **`--hotwords`は現状jaルート（ReazonSpeech）に効きません。** ReazonSpeechの
-  `tokens.txt`はbyte-level BPEで、hayamimiがホットワードのエンコードに使う
-  `modeling_unit=cjkchar`と非互換のため、全ホットワードがエンコードに失敗します
-  （sherpa-onnx側はstderr警告のみで終了コード0のまま動くため気づきにくい問題でした
-  ―GitHub Issue #1）。現在はhayamimi起動時に失敗数を警告表示するようにしています。
-  jaの固有名詞には`--replace`を使ってください。根本解決にはReazonSpeech向けの
-  `bpe.model`（現状未配布）か、自前のbyte-BPEホットワードエンコーダが必要で、
-  今後の課題としています。
-- **同時に話す2人は分離できません。** `--speakers`は発話ごとに「誰の声か」を推定する方式で、
-  声が重なった区間は1人分のラベルにまとまります。
-- **翻訳は小型モデルなりの品質です。** とくに中国語・韓国語への翻訳は数値や金額を
-  間違えることがあるため、数字が壊れた訳文は原文をそのまま出す安全装置を入れています。
-  実際の失敗例を`docs/TRANSLATE.md`と`docs/TRANSLATE_M2M.md`に載せているので、
-  数字が大事な用途では先に見てください。
-- **作者の環境以外での検証はまだ多くありません。** 手元で数値が再現しない場合は
-  Issueで教えてもらえると助かります。
+- **1文の中に複数言語が混ざる発話には対応していません。**
+- **効果音やBGM直後の短い発話は言語判定を外すことがあります**（`--lang-switch-guard` + `--lid-switch-confirm`で軽減）。
+- **`--hotwords`は現状jaルート（ReazonSpeech）に効きません。** 固有名詞には`--replace`を使ってください。
+- **同時に話す2人は分離できません**（ターン単位の話者ラベル）。
+- **ローカル翻訳モデルは小型のため数値保持に限界があります**（`docs/TRANSLATE.md`、`docs/TRANSLATE_M2M.md`）。
 
 ## ライセンス
 
-ソースコードはMITライセンスです（`LICENSE`）。モデルの重みはこのリポジトリに含まれておらず、
-`scripts/download_models.py`が各配布元からダウンロードします。モデルごとのライセンスは
-`THIRD_PARTY_NOTICES.md`にまとめました。
-
-1つだけ注意が必要なモデルがあります。日→英翻訳モデル（`mojicast-fugumt-ja-en-ct2`、
-`--translate en`で使用）は**CC BY-SA 4.0**です。このモデルの重みを再配布するときは
-クレジット表示と同ライセンスでの公開が必要になります。hayamimi本体のコードや、
-`--translate`のそれ以外のターゲットが使うM2M-100（MIT）には影響しません。
+ソースコードはMITライセンスです（`LICENSE`）。モデルの重みはリポジトリに含まれず、
+`scripts/download_models.py`が配布元から取得します（各ライセンスは`THIRD_PARTY_NOTICES.md`参照）。
+日→英翻訳モデル（`mojicast-fugumt-ja-en-ct2`）のみ**CC BY-SA 4.0**のため、重みの再配布時は注意してください。
 
 ## クレジット
 
-hayamimiは次のプロジェクトの成果を借りて動いています。
-
-- [k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx): 全モデルを動かしている推論エンジン。
-- [ReazonSpeech](https://research.reazon.jp/)（Reazon Human Interaction Lab）: 日本語認識の主力モデル。
-  日本語の精度はこのモデルに支えられています。
-- [NVIDIA NeMo / Parakeet](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3): 英語と欧州24言語。
-- [Meta AI Omnilingual ASR](https://github.com/facebookresearch/omnilingual-asr): 約1600言語を
-  受け止めるフォールバック。
-- [FunASR / SenseVoice](https://github.com/FunAudioLLM/SenseVoice)（Alibaba DAMO Academy）:
-  中国語、韓国語、広東語の認識。
-- [Mojicast](https://github.com/ishiki-emo/mojicast)（ishiki-emo）: ライブ字幕パイプラインの
-  設計で多くを参考にしました。句読点モデルと翻訳モデルの変換版もこのプロジェクトの配布物です。
-  完全オフラインで動く配信字幕アプリとして、Mojicast自体もおすすめです。
-- [Silero VAD](https://github.com/snakers4/silero-vad): 発話区間の検出。
-- [3D-Speaker](https://github.com/modelscope/3D-Speaker)（Alibaba DAMO Academy）:
-  `--speakers`で使う話者埋め込みモデル。
-- [Kiwi](https://github.com/bab2min/kiwipiepy): 韓国語の分かち書きを直す形態素解析器。
+- [k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)
+- [ReazonSpeech](https://research.reazon.jp/)（Reazon Human Interaction Lab）
+- [NVIDIA NeMo / Parakeet](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3)
+- [Meta AI Omnilingual ASR](https://github.com/facebookresearch/omnilingual-asr)
+- [FunASR / SenseVoice](https://github.com/FunAudioLLM/SenseVoice)（Alibaba DAMO Academy）
+- [Mojicast](https://github.com/ishiki-emo/mojicast)（ishiki-emo）
+- [Silero VAD](https://github.com/snakers4/silero-vad)
+- [3D-Speaker](https://github.com/modelscope/3D-Speaker)（Alibaba DAMO Academy）
+- [Kiwi](https://github.com/bab2min/kiwipiepy)
 
 ## Contributing
 

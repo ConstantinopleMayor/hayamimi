@@ -46,7 +46,7 @@ echo [1/3] pointing .venv at the bundled Python ...
 >> "%ROOT%\.venv\pyvenv.cfg" echo version = 3.12.13
 
 echo [2/3] checking dependencies (a few seconds) ...
-"%VENV_PY%" -c "import sys, numpy, soundfile, sounddevice, sherpa_onnx, onnxruntime, ctranslate2, sentencepiece, fugashi, psutil; print('  OK  python', sys.version.split()[0]); print('  OK  prefix', sys.prefix); print('  OK  base  ', sys.base_prefix)"
+"%VENV_PY%" -c "import sys, numpy, soundfile, sounddevice, sherpa_onnx, onnxruntime, ctranslate2, sentencepiece, fugashi, tokenizers, jieba, psutil; print('  OK  python', sys.version.split()[0]); print('  OK  prefix', sys.prefix); print('  OK  base  ', sys.base_prefix)"
 if errorlevel 1 (
     echo [X] dependency check FAILED - see the messages above.
     pause

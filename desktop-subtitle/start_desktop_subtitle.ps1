@@ -1,4 +1,4 @@
-# start_desktop_subtitle.ps1
+﻿# start_desktop_subtitle.ps1
 # 一键启动 hayamimi --serve 服务器 + 桌面透明字幕窗
 # 用法: pwsh -ExecutionPolicy Bypass -File .\start_desktop_subtitle.ps1
 $env:PYTHONUTF8 = 1
@@ -7,8 +7,8 @@ $OutputEncoding = [System.Text.Encoding]::UTF8
 
 $project = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $overlay = "$project\desktop-subtitle"
-$log = "$env:TEMP\hayamimi_serve.log"
-$err = "$env:TEMP\hayamimi_serve.err.log"
+$log = "$env:TEMP\hayamimi-serve.log"
+$err = "$env:TEMP\hayamimi-serve.err.log"
 
 # ---- 1. hayamimi 服务器（未启动时才启动）----
 $serverUp = $false
@@ -56,10 +56,13 @@ Start-Sleep -Seconds 2
 Write-Host ""
 Write-Host "========================================"
 Write-Host " 桌面字幕窗已启动"
-Write-Host " 右键        选择字号 / 开启点击穿透 / 退出"
-Write-Host " 左键拖动    移动字幕窗（穿透开启时不可用）"
+Write-Host " 右键        打开菜单（切换字号 / 穿透 / 退出）"
+Write-Host " 左键拖动    移动字幕窗（未锁定穿透时可用）"
+Write-Host " Ctrl+Alt+S  打开/关闭设置面板"
+Write-Host " Ctrl+Alt+B  标题栏常驻开关"
 Write-Host " Ctrl+Alt+D  快速切换穿透模式"
-Write-Host " Esc         退出字幕窗"
+Write-Host " Ctrl+Alt+L  切换翻译语言（ZH/EN/KO/OFF）"
+Write-Host " 标题栏 ✕    退出字幕窗"
 Write-Host ""
 Write-Host " 停止 hayamimi 服务器:"
 Write-Host "   Get-CimInstance Win32_Process | Where-Object {`$_.CommandLine -match 'realtime_transcribe.py'} | ForEach-Object { Stop-Process -Id `$_.ProcessId -Force }"

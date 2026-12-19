@@ -53,7 +53,7 @@ English README → [README.en.md](README.en.md) / 日本語版 → [README.ja.md
 |---|---|
 | 操作系统 | **Windows 10/11**（主要开发与测试平台）；macOS/Linux 运行时均跨平台，但尚未端到端 CI 验证 |
 | Python | **3.11 – 3.12（64 位）**；3.10 理论可用但未针对该版本固定依赖 |
-| 磁盘 | 完整模型约 **3.1GB**；`--minimal` 精简安装约 **1.1GB** |
+| 磁盘 | 完整模型约 **4.1GB**；`--minimal` 精简安装约 **1.1GB** |
 | 内存 | 常驻 <2GB（`--max-resident 3` 默认；`--max-resident 2` 约 1.35GB） |
 | GPU | **不需要** —— 全部为量化 ONNX，CPU 推理 |
 | ffmpeg | 系统中可调用（部分评测/音频工具需要；实时转写主链路不依赖） |
@@ -83,9 +83,9 @@ python -m venv .venv
 
 | 选项 | 作用 |
 |---|---|
-| （无） | 完整模型集，约 3.1GB，覆盖全部路由 |
+| （无） | 完整模型集，约 4.1GB，覆盖全部路由（含 Parakeet ja 与 Parakeet TDT v2） |
 | `--minimal` | 约 1.1GB 的 ja/en 精简安装（ReazonSpeech、whisper-tiny、Silero VAD、日语标点） |
-| `--en-parakeet-v2` | 加装 en-only Parakeet TDT v2（内置标点/大小写，en WER 6.6% vs v3 10.0%，约 460MB） |
+| `--en-parakeet-v2` | 搭配 `--minimal` 时额外加装 en-only Parakeet TDT v2（默认完整安装已包含） |
 | `--eval-baselines` | 评测对照模型（准确率基准用，非实时链路所需） |
 
 **启动方式**（任选）：
@@ -105,9 +105,9 @@ python -m venv .venv
 # -> 浏览器打开 http://localhost:8833/dashboard
 ```
 
-Windows 用户也可直接双击项目根的 **`启动早耳.bat`**：自动拉起服务器（隐藏控制台，日志写入
+Windows 用户也可直接双击 **`desktop-subtitle\启动早耳.bat`**：自动拉起服务器（隐藏控制台，日志写入
 `%TEMP%\hayamimi-serve.log` / `hayamimi-serve.err.log`），就绪后再打开桌面字幕窗；
-**`停止早耳.bat`** 一键停止。serve 日志首行是 `[build]` 标记（脚本目录 + 最新 `.py` 修改时间），
+**`desktop-subtitle\停止早耳.bat`** 一键停止。serve 日志首行是 `[build]` 标记（脚本目录 + 最新 `.py` 修改时间），
 可用于确认当前运行的是哪份代码/哪次构建。
 
 **中文路由说明**：`zh` 路由到普通话中英双语 paraformer 模型（英文按整词输出、中文数字自动还原为阿拉伯数字）；
@@ -119,14 +119,14 @@ Windows 用户也可直接双击项目根的 **`启动早耳.bat`**：自动拉�
 GitHub Release 提供**独立便携包**（只含桌面窗，不含服务器/模型）：
 
 1. 从 [GitHub Releases](https://github.com/ConstantinopleMayor/hayamimi/releases) 下载
-   `hayamimi-subtitle-0.4.0-win-x64.7z`
+   `hayamimi-subtitle-0.4.1-win-x64.7z`（同时提供 `.zip`）
 2. **完整解压进** 源码目录的 `desktop-subtitle\`（合并，勿嵌套、勿只拷 exe；
    用 7-Zip / NanaZip 时选中该文件夹后"解压到当前文件夹"）
 3. 双击 `desktop-subtitle\早耳字幕.exe`
 
 exe 是调度器：探测 `http://127.0.0.1:8833/`，服务器没跑就自动定位项目根并拉起
-（隐藏窗口，日志同上），已在运行则直接复用；**关闭字幕窗（✕ / 面板「退出字幕窗」）会
-自动停止转写服务器**（只停命令行匹配 `realtime_transcribe` 的 python 进程）。
+（隐藏窗口，日志同上），已在运行则直接复用；**关闭字幕窗（✕ / 面板「退出字幕窗」）只停止本窗口自己拉起的转写服务器**，
+外部先手动启动的服务器会保留（如需一键全停可运行 `desktop-subtitle\停止早耳.bat`）。
 
 > 机器仍需 Python 3.11+ 与模型（见上一节）—— 便携包只替代 Node/Electron 部分。
 > SmartScreen 提示时选"仍要运行"；压缩包若被标记为"来自网络"，可右键属性 → 解除锁定，
@@ -140,7 +140,7 @@ npm install
 npm run dist
 ```
 
-产出 `dist\hayamimi-subtitle-0.4.0-win-x64.7z`（用户分发格式）、内部 zip（整合包脚本依赖），
+产出 `dist\hayamimi-subtitle-0.4.1-win-x64.7z`（用户分发格式）与内部 `.zip`，
 并自动把 exe 及相关文件平铺发布到 `desktop-subtitle\`。开发调试可用 `npm start`。
 
 **窗内操作**
@@ -152,7 +152,7 @@ npm run dist
 | 锁形图标 | 切换点击穿透（可拖拽 / 穿透） |
 | 图钉图标 | 标题栏自动隐藏：未钉住＝鼠标离开后整行淡出；钉住＝常驻 |
 | 齿轮图标 | 打开/关闭**设置面板**（见下） |
-| EN / ZH / KO / OFF | 循环切换翻译语言 |
+| ZH / EN / KO / OFF | 循环切换翻译语言 |
 | 麦克风 / 喇叭 / 两者 | 循环切换音频源（切换会重启识别引擎，约 15–30 秒；系统音频仅 Windows） |
 | API / 本地 | 切换翻译通道 |
 | 双语 / 译文 | 切换显示模式（原文+译文 / 仅译文） |
@@ -174,10 +174,12 @@ npm run dist
     推理模型（DeepSeek-R1 等）选"关"可显著降低延迟；不支持该参数的模型会忽略它（布尔值），
     字符串值会被严格端点拒绝（HTTP 400 code 20015）
   - **上下文翻译**开关：等价于 `context_n`（开=保留最近 6 条对照，关=0）
-- **识别模型**：自动切换（whisper-tiny 判定 + SenseVoice 复核）或手动固定一个模型：
-  Paraformer（中英）、ReazonSpeech（日英）、Parakeet v2（英语）、SenseVoice（中/日/英/韩/粤，
-  内置标点）、Parakeet v3（欧洲 24 语）、Omnilingual（1600+ 语种）。手动时引擎只保留所选模型
-  并释放其余模型与 LID（约省 1.4GB 内存），切回自动会后台重载。
+- **识别模型**：自动切换（whisper-tiny 判定 + SenseVoice 复核；日语自动走 ReazonSpeech）
+  或手动固定一个模型：Paraformer（中英）、ReazonSpeech（日英）、Parakeet ja（日语）、
+  Parakeet v2（英语）、SenseVoice（中/日/英/韩/粤，内置标点）、
+  Parakeet v3（欧洲 24 语）、Omnilingual（1600+ 语种）。手动时引擎只保留所选模型
+  并释放其余模型与 LID（约省 1.4GB 内存），切回自动会后台重载。ReazonSpeech 为
+  默认自动日语路由，Parakeet ja 保留为手动选项（并在 ReazonSpeech 缺失时回退）。
   手动固定的是**模型**而不是输出语言：SenseVoice/v3/Omni 按自身判定输出语言；
   Paraformer 的中文 CER 略低于 SenseVoice（本仓库小样本 5.6% vs 7.5%），
   但标点由 CT 模型补全，SenseVoice 则自带标点——可按听感自行选择。
@@ -275,9 +277,10 @@ partial/final/translation/refine JSON 事件应答。同一时刻只接受一个
 | `--translate [LANGS]` | 关 | 逗号分隔目标；`api:` 前缀走 OpenAI 兼容端点 |
 | `--speakers` | 关 | S1/S2/... 说话人标注 |
 | `--hotwords PATH` / `--replace PATH` | 无 | 热词（ja 路由暂无效）/ 用户词典 |
-| `--text-shadow` `--text-stroke` `--text-ink` `--text-opacity` `--bold` `--bg` `--mode` `--lang` `--size` | — | 字幕窗启动样式 |
+| `--en-tier {v2,v3}` | v2 | 英语路由模型（默认 v2；v3 为多语模型） |
 
-完整列表见 `scripts/realtime_transcribe.py --help`。
+桌面字幕窗（`desktop-subtitle/main.js` / `早耳字幕.exe`）支持独立的启动参数：`--url`、`--size`、`--rows`、`--bg`、`--mode`、`--lang`、`--bold`、`--text-shadow`、`--text-stroke`、`--text-ink`、`--text-opacity` 等。
+完整后端参数列表见 `scripts/realtime_transcribe.py --help`。
 
 ## 架构
 
@@ -293,12 +296,12 @@ partial/final/translation/refine JSON 事件应答。同一时刻只接受一个
                                  │ 语言标签
                  ┌───────────────┼────────────────┬─────────────┬──────────────┐
                  ▼               ▼                ▼             ▼              ▼
-             ┌───────┐      ┌─────────┐      ┌──────────┐  ┌─────────┐   ┌──────────┐
-             │  ja   │      │   zh    │      │  ko/yue  │  │ en + 24 │   │  ~1600   │
-             │ Reazon│      │Paraformer│      │SenseVoice│  │EU 语种  │   │  其他    │
-             │Speech │      │   -zh   │      │  small   │  │Parakeet │   │Omnilingual│
-             └───┬───┘      └────┬────┘      └────┬─────┘  └────┬────┘   └────┬─────┘
-                 └───────────────┴────────────────┴─────────────┴─────────────┘
+             ┌───────┐      ┌──────────┐      ┌──────────┐  ┌──────────┐   ┌───────────┐
+             │  ja   │      │    zh    │      │  ko/yue  │  │ en + 24  │   │   ~1600   │
+             │Reazon │      │Paraformer│      │SenseVoice│  │ EU 语种  │   │   其他    │
+             │Speech │      │   -zh    │      │  small   │  │ Parakeet │   │Omnilingual│
+             └───┬───┘      └────┬─────┘      └────┬─────┘  └────┬─────┘   └─────┬─────┘
+                 └───────────────┴─────────────────┴─────────────┴───────────────┘
                                                 │
                      partial（约每 0.5s）        │      final（停话约 0.1s）
                      ◀───────────────────────────┴───────────────────────▶
@@ -317,6 +320,7 @@ partial/final/translation/refine JSON 事件应答。同一时刻只接受一个
 ```
 
 模型首次使用时懒加载；LRU 缓存按 `--max-resident` 逐出最近最少使用的非日语模型，使内存保持有界。
+自动模式的日语路由为 ReazonSpeech（`rz`）；Parakeet ja（`pja`）保留为设置面板可选模型。
 
 ## 实测性能
 
@@ -330,6 +334,9 @@ partial/final/translation/refine JSON 事件应答。同一时刻只接受一个
 | zh | 12 | 12/12 | Paraformer-zh | 5.3% | 0.102 |
 | ko | 12 | 12/12 | SenseVoice | 8.1% | 0.062 |
 | yue | 12 | 12/12 | SenseVoice | 6.1% | 0.061 |
+
+> 在 15 条真实广播日语 A/B 对照中，ReazonSpeech（当前版 `2025-01-17`）micro CER 为 **6.19%**（RTF 0.0216，RSS ~196MB），
+> 显著优于 Parakeet ja 的 **23.02%**（RTF 0.0585，RSS ~710MB），因此自动模式默认保持 ReazonSpeech，Parakeet ja 保留为手动选项。
 
 关键数字：
 

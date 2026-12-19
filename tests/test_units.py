@@ -414,6 +414,19 @@ def test_draft_punct_cleans_ct_token_spacing():
     assert out == "升级到了4.1 flash。"
 
 
+def test_draft_punct_strips_pja_native_marks_but_not_rz():
+    class _Stub:
+        punct = _MarkPunct()
+        _draft_punct = asr_engine.RoutedASR._draft_punct
+
+    # Parakeet ja native sentence marks are stripped before the external
+    # Japanese punctuation model runs; ReazonSpeech's text is left alone.
+    assert asr_engine.RoutedASR._draft_punct(
+        _Stub(), "こんにちは。次。", "ja", "pja") == "こんにちは次。"
+    assert asr_engine.RoutedASR._draft_punct(
+        _Stub(), "こんにちは。次。", "ja", "rz") == "こんにちは。次。"
+
+
 def test_draft_punct_omni_mistagged_cjk_draft_gets_zh_conversion_and_punct():
     # 2026-10-18 report: a Mandarin segment whose English-name opening made
     # whisper-tiny's 2s LID emit an unsupported tag routed its drafts to the
@@ -1617,6 +1630,11 @@ def test_boundary_policy_is_source_aware():
     assert not _flush("测试完成！" + "啊" * 41, source="rz")
     assert _flush("测试完成。" + "啊" * 32, source="rz")
     assert not _flush("测试完成。" + "啊" * 33, source="rz")
+    # pja shares the Japanese text-tail policy with rz
+    assert _flush("测试完成！" + "啊" * 40, source="pja")
+    assert not _flush("测试完成！" + "啊" * 41, source="pja")
+    assert _flush("测试完成。" + "啊" * 32, source="pja")
+    assert not _flush("测试完成。" + "啊" * 33, source="pja")
 
     assert _flush("Done." + " " + "x" * 80, source="v2")
     assert _flush("Done?" + " " + "x" * 80, source="v3")
@@ -1675,8 +1693,7 @@ def test_build_stamp_names_dir_and_newest_mtime():
 # --- manual recognition language (settings panel) ---------------------------
 
 def test_tier_for_lang_routes_head_languages_and_eu_to_expected_models():
-    # Current app default is --en-tier v2 (realtime_transcribe's CLI default),
-    # so English must home on v2 -- a previous plan draft wrongly assumed v3.
+    assert asr_engine.tier_for_lang("en") == "v2"
     assert asr_engine.tier_for_lang("en", "v2") == "v2"
     assert asr_engine.tier_for_lang("en", "v3") == "v3"
     assert asr_engine.tier_for_lang("zh", "v2") == "pz"
@@ -1692,7 +1709,7 @@ def test_tier_for_lang_routes_head_languages_and_eu_to_expected_models():
 
 
 def test_manual_models_and_legacy_language_migration():
-    assert asr_engine.MANUAL_MODELS == ("pz", "rz", "v2", "sv", "v3", "omni")
+    assert asr_engine.MANUAL_MODELS == ("pz", "rz", "pja", "v2", "sv", "v3", "omni")
     # legacy panel files / --lang still map onto a model
     assert asr_engine.LEGACY_LANG_MODEL["zh"] == "pz"
     assert asr_engine.LEGACY_LANG_MODEL["ja"] == "rz"
@@ -1742,6 +1759,9 @@ def test_apply_lid_mode_switches_and_validates():
 
     out = realtime_transcribe.apply_lid_mode(stub, "JA")  # legacy language
     assert out["model"] == "rz" and stub.calls[-1] == "rz"
+
+    out = realtime_transcribe.apply_lid_mode(stub, "pja")
+    assert out["model"] == "pja" and stub.calls[-1] == "pja"
 
     out = realtime_transcribe.apply_lid_mode(stub, "fr")
     assert out["model"] == "v3" and stub.calls[-1] == "v3"
@@ -1926,6 +1946,16 @@ def test_decode_pinned_derives_language_from_sensevoice_and_script():
     assert asr_engine.RoutedASR._decode_pinned(
         stub, np.zeros(1600, dtype=np.float32), 16000) == ("plain text", "zh", "pz")
 
+    # Parakeet ja is a Japanese specialist; if it is missing and the
+    # fallback ReazonSpeech is what loaded, the reported tier must be rz.
+    stub.forced_model = "pja"
+    stub.actual = "pja"
+    assert asr_engine.RoutedASR._decode_pinned(
+        stub, np.zeros(1600, dtype=np.float32), 16000) == ("plain text", "ja", "pja")
+    stub.actual = "rz"
+    assert asr_engine.RoutedASR._decode_pinned(
+        stub, np.zeros(1600, dtype=np.float32), 16000) == ("plain text", "ja", "rz")
+
 
 def test_refiner_manual_mode_does_not_split_groups_by_script():
     """Pinned language: the refine group must not be split by the script of
@@ -1993,3 +2023,136 @@ def test_refiner_manual_mode_decodes_pinned_without_lid_or_sv_probe():
         assert asr.calls == [(None, False)]
     finally:
         refiner.close()
+
+
+def test_routed_asr_close_clears_punct_zh_and_disables_both_punctuators():
+    eng = _bare_engine()
+    eng._bg_lock = __import__("threading").Lock()
+    eng._bg_threads = []
+    eng._punct = object()
+    eng._punct_zh = object()
+    eng._ko_spacer = object()
+    eng._punct_ja_ok = True
+    eng._punct_zh_ok = True
+    eng.close()
+    assert eng._punct is None
+    assert eng._punct_zh is None
+    assert eng._ko_spacer is None
+    assert eng._punctuate is False
+    assert eng._punct_ja_ok is False
+    assert eng._punct_zh_ok is False
+
+
+def test_punct_and_punct_zh_failures_are_isolated(monkeypatch):
+    import sys
+    import types
+
+    eng = _bare_engine()
+    eng._punct_ja_ok = True
+    eng._punct_zh_ok = True
+
+    class _FakeJa:
+        pass
+
+    class _BrokenZh:
+        def __init__(self):
+            raise RuntimeError("missing zh punct")
+
+    monkeypatch.setitem(sys.modules, "punct_ja", types.SimpleNamespace(PunctuatorJa4Class=_FakeJa))
+    monkeypatch.setitem(sys.modules, "punct_zh", types.SimpleNamespace(PunctuatorZh=_BrokenZh))
+
+    assert eng.punct_zh is None
+    assert eng._punct_zh_ok is False
+    assert eng._punctuate is True
+    assert isinstance(eng.punct, _FakeJa)
+    assert eng._punct_ja_ok is True
+
+
+def test_transcribe_pja_preserves_native_punct_when_punct_disabled():
+    class _Stub:
+        _closed = False
+        _unavailable = set()
+        _itn_overrides = asr_engine.itn_cjk.EMPTY_OVERRIDES
+        pinned_tier = "pja"
+        forced_model = "pja"
+        forced_lang = None
+        last_lang = None
+        dual_confirm = False
+        ko_spacer = None
+
+        def __init__(self, punct):
+            self.punct = punct
+
+        def _check_open(self):
+            pass
+
+        def _decode_pinned(self, samples, sr):
+            return "こんにちは。次。", "ja", "pja"
+
+        def _replace(self, text, zh=False):
+            return text
+
+    samples = np.zeros(1600, dtype=np.float32)
+    out_off = asr_engine.RoutedASR.transcribe(_Stub(punct=None), samples, 16000)
+    assert out_off["text"] == "こんにちは。次。"
+
+    out_on = asr_engine.RoutedASR.transcribe(_Stub(punct=_MarkPunct()), samples, 16000)
+    assert out_on["text"] == "こんにちは次。"
+
+
+def test_translator_api_history_is_thread_safe():
+    import threading
+    from translate_api import TranslatorApi
+
+    tr = TranslatorApi({"base_url": "http://localhost:1234/v1", "model": "m", "context_n": 10}, "zh")
+    assert hasattr(tr, "_hist_lock")
+    errors = []
+
+    def writer():
+        try:
+            for i in range(100):
+                tr._push_history("ja", f"src{i}", f"tr{i}")
+        except Exception as exc:
+            errors.append(exc)
+
+    def reader():
+        try:
+            for _ in range(100):
+                _ = tr._history("ja")
+        except Exception as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=writer), threading.Thread(target=reader)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert not errors
+    assert len(tr._history("ja")) == 10
+
+
+def test_subtitle_server_bounded_queue_drops_oldest_and_shutdown_unblocks():
+    from subtitle_server import SubtitleServer
+
+    srv = SubtitleServer(port=0)
+    q = srv.subscribe()
+    for i in range(260):
+        srv.publish({"type": "partial", "text": f"p{i}"})
+    assert q.qsize() == 256
+    first = q.get_nowait()
+    assert '"p4"' in first
+    srv.shutdown()
+    items = []
+    while not q.empty():
+        items.append(q.get_nowait())
+    assert items[-1] is None
+
+
+def test_translation_worker_close_does_not_block_on_full_partial_queue():
+    import realtime_transcribe as rt
+
+    worker = rt.TranslationWorker(translators={}, server=None)
+    worker._partial_q.put_nowait(("stale draft", "ja", 0))
+    assert worker._partial_q.full()
+    worker.close()
+    assert worker._closed is True

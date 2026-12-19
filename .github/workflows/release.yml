@@ -13,13 +13,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Build subtitle exe zip
+      - name: Build subtitle exe zip and 7z
         working-directory: desktop-subtitle
         run: |
           npm ci
           npm run dist
-      - name: Upload zip to Release
+      - name: Upload zip and 7z to Release
         uses: softprops/action-gh-release@v2
         with:
-          files: desktop-subtitle/dist/*.zip
+          files: |
+            desktop-subtitle/dist/*.zip
+            desktop-subtitle/dist/*.7z
           generate_release_notes: true

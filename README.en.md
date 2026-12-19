@@ -149,8 +149,9 @@ python -m venv .venv
 # -> open http://localhost:8833/dashboard in a browser
 ```
 
-`scripts/download_models.py` pulls ~3.1GB of pretrained models into
-`models/` (git-ignored). Pass `--minimal` for a ~1.1GB ja/en-only install
+`scripts/download_models.py` pulls ~4.1GB of pretrained models into
+`models/` (git-ignored, including optional Parakeet ja and Parakeet TDT v2).
+Pass `--minimal` for a ~1.1GB ja/en-only install
 (ReazonSpeech, whisper-tiny, Silero VAD, Japanese punctuation). See
 `THIRD_PARTY_NOTICES.md` for what each model's license commits you to.
 
@@ -181,7 +182,7 @@ soft shadow, bilibili-style outline). Startup defaults: translation OFF
 (cycle the language button to EN/ZH/KO), bilingual display, 24pt.
 
 **Quickest start (no Node.js needed)**: download
-`hayamimi-subtitle-0.4.0-win-x64.7z` from [GitHub
+`hayamimi-subtitle-0.4.1-win-x64.7z` (`.zip` also attached) from [GitHub
 Releases](https://github.com/ConstantinopleMayor/hayamimi/releases),
 extract its contents **directly into** `hayamimi\desktop-subtitle\` (e.g.
 with 7-Zip: "Extract here" while that folder is the target -- never run the
@@ -191,9 +192,9 @@ exe from inside the archive), then double-click
 - On startup it probes `http://127.0.0.1:8833/`; if the server is not
   running it locates the project root and starts the server hidden (logs
   to `%TEMP%\hayamimi-serve.log`). An already-running server is reused.
-- **Closing the window (✕ / panel quit) stops the transcribe server
-  again** — only `realtime_transcribe` python processes are touched, other
-  python programs are left alone.
+- **Closing the window (✕ / panel quit) stops only the server this window
+  spawned** — an already-running external server is left alone (run
+  `desktop-subtitle\停止早耳.bat` to stop all instances).
 - Without an OpenAI-compatible translation endpoint, launch with
   `早耳字幕.exe --serve-args "--translate zh"` to use the local MT models.
 
@@ -207,7 +208,7 @@ npm install
 npm run dist
 ```
 
-which produces `dist/hayamimi-subtitle-0.4.0-win-x64.7z` (the user-facing
+which produces `dist/hayamimi-subtitle-0.4.1-win-x64.7z` (the user-facing
 format), an internal zip, and publishes the flat exe layout into
 `desktop-subtitle/`.
 
@@ -218,7 +219,7 @@ format), an internal zip, and publishes the flat exe layout into
 | padlock (MDL2) | toggle click-through (draggable vs pass-through) |
 | pin (MDL2) | title-bar auto-hide: armed = the bar fades away when the pointer leaves the window (the window loses that row); pinned = the bar always stays |
 | gear (MDL2) | open/close the persistent settings panel (see below) |
-| EN / ZH / KO / OFF | cycle the displayed translation language |
+| ZH / EN / KO / OFF | cycle the displayed translation language |
 | mic / speaker / mic+speaker (MDL2) | cycle the audio source (button right of API): mic → speaker loopback → mic+speaker mix. Switching restarts the engine (~15–30 s of paused subtitles); speaker/mix are Windows-only |
 | API / 本地 | switch the translation channel |
 | 双语 / 译文 | switch display mode (source + translation / translation only) |
@@ -271,11 +272,14 @@ another window does NOT dismiss it; close with Esc / ✕ / the gear again):
   - **Context translation** switch: equivalent to `context_n`
     (on = keep the last 6 pairs, off = 0)
 - **Recognition model**: automatic switching (whisper-tiny LID + SenseVoice
-  confirmation) or pin one model: Paraformer (zh/en), ReazonSpeech (ja/en),
+  confirmation; Japanese automatically uses ReazonSpeech) or pin one model:
+  Paraformer (zh/en), ReazonSpeech (ja/en), Parakeet ja (Japanese),
   Parakeet v2 (en), SenseVoice (zh/ja/en/ko/yue, built-in punctuation),
   Parakeet v3 (24 European languages), Omnilingual (1600+). Pinning releases
   every other model and the LID model (about 1.4GB saved); switching back to
-  auto reloads them in the background. The pin chooses a MODEL, not an output
+  auto reloads them in the background. ReazonSpeech is the default auto-mode
+  Japanese route; Parakeet ja stays available as a manual option (and fallback
+  if ReazonSpeech is missing). The pin chooses a MODEL, not an output
   language: SenseVoice/v3/Omni detect their own language. For v3/Omni the
   output-language tag is inferred from the script: Latin-script languages are
   tagged `en` (the transcript is unchanged, but API translation may report en
@@ -406,10 +410,9 @@ All flags are on `scripts/realtime_transcribe.py`:
                  ┌───────────────┼────────────────┬─────────────┬──────────────┐
                  ▼               ▼                ▼             ▼              ▼
              ┌───────┐      ┌─────────┐      ┌──────────┐  ┌─────────┐   ┌──────────┐
-             │  ja   │      │   zh    │      │  ko/yue  │  │ en + 24 │   │  ~1600   │
-             │ Reazon│      │Paraformer│      │SenseVoice│  │EU langs │   │  other   │
-             │Speech │      │   -zh   │      │  small   │  │Parakeet │   │Omnilingual│
-             │Zipform│      │         │      │          │  │TDT v3   │   │  ASR     │
+             │  ja   │      │    zh    │      │  ko/yue  │  │ en + 24  │   │   ~1600   │
+             │Reazon │      │Paraformer│      │SenseVoice│  │ EU langs │   │   other   │
+             │Speech │      │   -zh    │      │  small   │  │ Parakeet │   │Omnilingual│
              └───┬───┘      └────┬────┘      └────┬─────┘  └────┬────┘   └────┬─────┘
                  └───────────────┴────────────────┴─────────────┴─────────────┘
                                                 │
@@ -452,6 +455,11 @@ runs 9-16x faster than realtime on CPU alone -- see `docs/GOALS.md` for the
 full target table and `docs/BENCHMARKS.md` for the complete iteration log
 (30+ measured changes, latency/memory/accuracy tradeoffs and why each one was
 made or rejected).
+
+> In a 15-clip real-broadcast Japanese A/B benchmark, ReazonSpeech (`2025-01-17`) measured
+> **6.19%** micro CER (RTF 0.0216, RSS ~196MB) vs **23.02%** for Parakeet ja (RTF 0.0585,
+> RSS ~710MB). Auto mode therefore defaults to ReazonSpeech while Parakeet ja remains
+> selectable in the settings panel.
 
 Headline numbers from that log:
 

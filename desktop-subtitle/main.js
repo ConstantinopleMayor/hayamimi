@@ -9,7 +9,7 @@
 //   - OS-native drag region over the whole body while interactive
 //   - lock button  (toggle click-through)
 //   - gear button  (settings menu: font size / font / lang / pass-through / quit)
-//   - language button (cycle displayed translation EN/ZH/KO/OFF)
+//   - language button (cycle displayed translation ZH/EN/KO/OFF)
 //   - translation rendered under the subtitle line (same font size)
 //   - click-through polling keeps the button band clickable in pass-through
 //   - taskbar icon (focusable:true)
@@ -46,7 +46,7 @@ function diag(msg) {
 const DEFAULT_SIZE = 24;  // 24pt initial subtitle size
 const DEFAULT_ROWS = 2;   // visible text rows per flow (source and translation alike)
 const ROWS_CHOICES = [1, 2, 3, 4, 5, 6];
-const LANGS = ["zh", "en", "ko", "off"]; // button cycle: OFF -> ZH -> EN -> KO
+const LANGS = ["zh", "en", "ko", "off"]; // button cycle: ZH -> EN -> KO -> OFF
 const LANG_LABEL = { en: "EN", zh: "ZH", ko: "KO", off: "OFF" };
 const SIZE_CHOICES = [12, 16, 20, 24, 32, 40, 48, 56, 64];
 const FONT_CHOICES = [
@@ -139,11 +139,12 @@ const MODES = ["both", "tr"];
 const MODE_LABEL = { both: "双语", tr: "译文" };
 
 // Recognition model (settings panel). Mirrors asr_engine.MANUAL_MODELS: the
-// four everyday models stay as pills, v3/omni live in the "more" dropdown.
+// five everyday models stay as pills, v3/omni live in the "more" dropdown.
 // "auto" is not a model -- it re-enables whisper-tiny LID + SenseVoice
-// confirmation + model switching.
+// confirmation + model switching, with Japanese homing on ReazonSpeech.
 const LID_PILLS = [
-  ["pz", "Paraformer"], ["rz", "ReazonSpeech"], ["v2", "Parakeet v2"], ["sv", "SenseVoice"],
+  ["pz", "Paraformer"], ["rz", "ReazonSpeech"], ["pja", "Parakeet ja"],
+  ["v2", "Parakeet v2"], ["sv", "SenseVoice"],
 ];
 const LID_MORE = [
   ["v3", "Parakeet v3（欧洲 24 语）"], ["omni", "Omnilingual（1600+ 语种）"],
@@ -151,7 +152,8 @@ const LID_MORE = [
 const LID_MODEL_LABEL = Object.fromEntries([...LID_PILLS, ...LID_MORE]);
 const LID_MODEL_HINT = {
   pz: "中英 · 专用模型（CT 标点补全）",
-  rz: "日英 · 专用模型",
+  rz: "日英 · ReazonSpeech",
+  pja: "日语专用 · Parakeet ja（外接标点）",
   v2: "英语专用",
   sv: "中/日/英/韩/粤 · 内置标点，按自身判定",
   v3: "欧洲 24 语 · 自动判定",
@@ -247,7 +249,7 @@ function pinTitle() {
     : "标题栏已常驻（点击恢复自动隐藏）";
 }
 
-// Shared by the pin button and the global Ctrl+Alt+P shortcut.
+// Shared by the pin button and the global Ctrl+Alt+B shortcut.
 function toggleBarPin() {
   barAutohide = !barAutohide;
   diag("toggle-pin -> barAutohide=" + barAutohide);
@@ -328,7 +330,7 @@ function parseArgs() {
     textOpacity: 100, // subtitle text opacity in percent
     size: DEFAULT_SIZE,
     font: "",
-    lang: "off", // default: no translation (button cycles EN/ZH/KO/OFF)
+    lang: "off", // default: no translation (button cycles ZH/EN/KO/OFF)
     input: "mic", // capture source for the autostarted server (--input to override)
     serveArgs: "", // autostart server args (--serve-args to override); empty = no translation
     barAutohide: true, // title bar fades away when the cursor leaves the window
@@ -398,7 +400,7 @@ let warmPollTimer = null; // set while waiting for a freshly spawned server to b
 let foundRoot = null;     // project root once located (for notice-page footers)
 
 function probeServer(timeoutMs, cb) {
-  const sock = net.connect({ host: "127.0.0.1", port: 8833 });
+  const sock = net.connect({ host: "127.0.0.1", port: serverPort() });
   let done = false;
   const finish = (ok) => {
     if (done) return;
@@ -462,7 +464,7 @@ function startUpFlow() {
       return;
     }
     if (spawnServer(false)) {
-      diag("server spawning; window stays hidden until 8833 is up");
+      diag("server spawning; window stays hidden until " + serverPort() + " is up");
       warmPollTimer = setInterval(warmTick, 800);
       return;
     }
@@ -474,7 +476,7 @@ function startUpFlow() {
     }
     diag("server spawn failed -> showing the not-ready page");
     win.show();
-    showServerNotice("http://localhost:8833/", "spawn-error", "服务器进程无法启动");
+    showServerNotice((opts && opts.url) || "http://localhost:8833/", "spawn-error", "服务器进程无法启动");
     win.loadURL(statusPageUrl());
     warmPollTimer = setInterval(warmTick, 800);
   });
@@ -535,7 +537,7 @@ function serverSpawnArgs(applyButtonState) {
     }
     kept.push(a);
   }
-  const args = [path.join("scripts", "realtime_transcribe.py"), "--serve", "8833"];
+  const args = [path.join("scripts", "realtime_transcribe.py"), "--serve", String(serverPort())];
   if (audioInput !== "mic") args.push("--input", audioInput);
   if (manual) args.push("--mode", "single", "--model", lidModel);
   if (applyButtonState) {
@@ -607,26 +609,43 @@ function spawnServer(applyButtonState) {
   }
 }
 
-// Stop every transcribe server python -- 停止早耳.bat semantics:
-// unconditional, only command lines matching "realtime_transcribe" are
-// killed (other pythons, e.g. MCP servers, are left alone). Shared by
-// before-quit and the audio-source restart. Synchronous execFileSync: an
-// async spawn would still be starting the powershell when Electron exits,
-// and the kill never lands (observed).
-function serverKillSync() {
+// Stop a specific spawned server PID (and its child tree on Windows).
+function killPidSync(pid) {
+  if (!pid) return;
   try {
+    if (process.platform === "win32") {
+      execFileSync("taskkill", ["/PID", String(pid), "/T", "/F"], {
+        windowsHide: true,
+        stdio: "ignore",
+        timeout: 8000,
+      });
+    } else {
+      process.kill(pid, "SIGTERM");
+    }
+    diag("server kill: stopped pid=" + pid);
+  } catch (e) {
+    try { process.kill(pid); } catch (_) {}
+    diag("server kill pid=" + pid + " err: " + (e && e.message));
+  }
+  if (spawnedServerPid === pid) spawnedServerPid = null;
+}
+
+// Stop only the transcribe server listening on `port` (used when cycling the
+// audio source against an externally launched server so other instances on
+// other ports are left alone).
+function killServerByPortSync(port) {
+  if (process.platform !== "win32") return;
+  try {
+    const p = Number(port) || 8833;
+    const cmd = `Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'python' -and $_.CommandLine -match 'realtime_transcribe' -and $_.CommandLine -match '--serve\\s+${p}(\\s|$)' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`;
     execFileSync(
       "powershell",
-      [
-        "-NoProfile",
-        "-Command",
-        "Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'python' -and $_.CommandLine -match 'realtime_transcribe' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
-      ],
+      ["-NoProfile", "-Command", cmd],
       { windowsHide: true, stdio: "ignore", timeout: 8000 }
     );
-    diag("server kill: transcribe servers stopped");
+    diag("server kill: stopped transcribe server on port " + p);
   } catch (e) {
-    diag("server kill FAILED: " + e.message);
+    diag("server kill by port FAILED: " + e.message);
   }
 }
 
@@ -646,7 +665,8 @@ function restartServerForInput(next) {
   audioInput = next;
   serverBusy = true;
   setPageButtons();
-  serverKillSync();
+  if (spawnedServerPid !== null) killPidSync(spawnedServerPid);
+  else killServerByPortSync(serverPort());
   const freed = Date.now() + 15000;
   const waitDown = () => probeServer(800, (up) => {
     if (!up) return reviveServer(prev);
@@ -695,7 +715,7 @@ function reviveServer(prev) {
 // already carries --translate; this is the belt confirming button == server.
 function replayTranslation(attempts) {
   const spec = translateSpec(lang);
-  fetch(`http://localhost:${SERVER_PORT}/api/translate`, {
+  fetch(`http://localhost:${serverPort()}/api/translate`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ langs: spec }),
@@ -734,7 +754,7 @@ let lang = "off"; // default: no translation (button cycles OFF/ZH/EN/KO)
 // --mode single --model X at spawn time, which also tells it to skip LID and
 // preload only X.
 let lidMode = "auto";   // "auto" | "manual"
-let lidModel = "";      // manual model (pz/rz/v2/sv/v3/omni)
+let lidModel = "";      // manual model (pz/rz/pja/v2/sv/v3/omni)
 let lidEnTier = "v2";   // engine's en tier, reported by GET /api/lang-mode
 let lidErr = "";        // last apply failure, shown in the panel status line
 let audioInput = "mic"; // capture source (mic/speaker/mix); switching restarts the server
@@ -1082,7 +1102,7 @@ function makeInitJs() {
       console.log('hmy: btn-menu-click');
       window.desktopSubtitle.showMenu();
     });
-    var langBtn = mkBtn('hmy-lang-btn', '${LANG_LABEL[opts.lang] || "EN"}', '切换翻译语言 (EN/ZH/KO/OFF)');
+    var langBtn = mkBtn('hmy-lang-btn', '${LANG_LABEL[opts.lang] || "OFF"}', '切换翻译语言 (ZH/EN/KO/OFF)');
     langBtn.addEventListener('click', function(){
       console.log('hmy: btn-lang-click');
       window.desktopSubtitle.cycleLang();
@@ -1376,7 +1396,9 @@ function makeInitJs() {
     // segment's translation row (matched by seq). The in-progress draft
     // rides inline at the end of both flows and is cleared on final, exactly
     // like the original #partial-line next to #final-line.
+    if (window.__hmyEs) { try { window.__hmyEs.close(); } catch (_) {} }
     var es = new EventSource('/events');
+    window.__hmyEs = es;
     es.onmessage = function(e){
       bumpActivity();
       var ev;
@@ -1517,12 +1539,12 @@ function applyPassthrough(flag) {
     .catch(() => {});
 }
 
-// Extract the server's http port from opts.url (default 8833), so the
-// language button can POST the hot-switch to the right endpoint.
-const SERVER_PORT = (() => {
-  const m = (opts && opts.url || "http://localhost:8833/").match(/:\d+/);
-  return m ? parseInt(m[0].slice(1), 10) : 8833;
-})();
+// Extract the server's http port from opts.url (default 8833), so every
+// probe/spawn/API call targets the configured port even after parseArgs().
+function serverPort() {
+  const m = ((opts && opts.url) || "http://localhost:8833/").match(/:(\d+)/);
+  return m ? parseInt(m[1], 10) : 8833;
+}
 
 // Translate target spec sent to the server for the currently selected lang:
 // "" for off; "api:<target>" when the API channel is active (and available);
@@ -1536,7 +1558,7 @@ function notifyServerTranslation(spec) {
   // spec: "" = off, otherwise e.g. "en,zh,ko" (local) or "api:zh" (API).
   // Fire-and-forget: failures just mean the server isn't reachable.
   try {
-    fetch(`http://localhost:${SERVER_PORT}/api/translate`, {
+    fetch(`http://localhost:${serverPort()}/api/translate`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ langs: spec }),
@@ -1588,7 +1610,7 @@ function applyLidMode(value) {
   const model = manual ? String(value) : "";
   lidErr = "";
   try {
-    fetch(`http://localhost:${SERVER_PORT}/api/lang-mode`, {
+    fetch(`http://localhost:${serverPort()}/api/lang-mode`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(manual ? { mode: "manual", model } : { mode: "auto" }),
@@ -1620,7 +1642,7 @@ function applyLidMode(value) {
 // or a server that was already running). Retries while the model callbacks
 // aren't registered yet (models still loading).
 function syncLidModeFromServer(attempts) {
-  fetch(`http://localhost:${SERVER_PORT}/api/lang-mode`)
+  fetch(`http://localhost:${serverPort()}/api/lang-mode`)
     .then((r) => r.json())
     .then((j) => {
       if (!j || !j.ok) {
@@ -2170,7 +2192,7 @@ function panelHtml() {
     });
     var api = document.querySelector('[data-act="apiMode"][data-val="1"]');
     if (api) api.classList.toggle("dis", !S.apiAvailable);
-    // "更多模型" dropdown mirrors a manual v3/omni choice; the four pill
+    // "更多模型" dropdown mirrors a manual v3/omni choice; the five pill
     // models leave it on the placeholder.
     var sel = document.getElementById("hmy-lid-more");
     if (sel) {
@@ -2314,7 +2336,7 @@ function panelState() {
     lidHint: lidMode === "manual" && lidModel
       ? "手动：" + lidModelLabel(lidModel) + "（"
         + (LID_MODEL_HINT[lidModel] || "") + "）· 其他模型已释放"
-      : "自动：whisper-tiny 判定 + SenseVoice 复核（新语种需 2 秒确认）",
+      : "自动：LID 路由；日语 → ReazonSpeech，其他语言按专用模型",
   };
 }
 
@@ -2490,13 +2512,13 @@ function registerPanelIpc() {
     // choice rides along when explicit: a model that rejects the field
     // (Hunyuan-MT: HTTP 400 20015) must fail HERE, not after saving.
     let sample = "";
+    // reasoning models can take longer to produce their first content token
+    // (thinking runs inside max_tokens): give the explicit-thinking test
+    // more room so a slow-but-working endpoint is not reported as a failure
+    const timeoutMs = thinking === "default" ? 10000 : 15000;
     try {
       const url = /\/chat\/completions$/.test(base) ? base : base + "/chat/completions";
       const ctrl = new AbortController();
-      // reasoning models can take longer to produce their first content token
-      // (thinking runs inside max_tokens): give the explicit-thinking test
-      // more room so a slow-but-working endpoint is not reported as a failure
-      const timeoutMs = thinking === "default" ? 10000 : 15000;
       const timer = setTimeout(() => ctrl.abort(), timeoutMs);
       const payload = {
         model,
@@ -2573,12 +2595,13 @@ function registerPanelIpc() {
     }
   });
   ipcMain.on("hmy:panel-apply", (_e, action, value) => {
+    const toBool = (v) => v === true || v === 1 || v === "1" || v === "true";
     try {
       switch (action) {
         case "size": applyFontSize(parseInt(value, 10)); break;
         case "rows": applyRows(parseInt(value, 10), true); break;
         case "font": applyFont(value); break;
-        case "bold": applyBold(!!value); break;
+        case "bold": applyBold(toBool(value)); break;
         case "textShadow": applyTextShadow(value); break;
         case "textStroke": applyTextStroke(value); break;
         case "textInk": applyTextInk(value); break;
@@ -2589,11 +2612,11 @@ function registerPanelIpc() {
           setPageButtons();
           win.webContents.executeJavaScript(`(function(){window.__hmyLang=${JSON.stringify(lang)};if(window.__hmyShowTr)window.__hmyShowTr();})();`).catch(() => {});
           break;
-        case "apiMode": applyApiMode(!!value); break;
+        case "apiMode": applyApiMode(toBool(value)); break;
         case "mode": applyMode(value); break;
         case "lid": applyLidMode(value); break;
         case "bg": applyBg(parseInt(value, 10)); break;
-        case "passthrough": applyPassthrough(!!value); break;
+        case "passthrough": applyPassthrough(toBool(value)); break;
         case "quit": app.quit(); break;
         default: diag("panel: unknown action " + action);
       }
@@ -2796,6 +2819,10 @@ app.whenReady().then(() => {
     diag("native resize -> rows=" + rows);
   });
 
+  win.webContents.on("console-message", (_e, _l, message) => {
+    diag("renderer: " + message);
+  });
+
   win.webContents.on("context-menu", (event) => {
     event.preventDefault();
     showMenu();
@@ -2837,9 +2864,6 @@ app.whenReady().then(() => {
       win.setBounds({ x: nb.x, y: nb.y, width: nb.width, height: 230 });
       return;
     }
-    win.webContents.on("console-message", (_e, _l, message) => {
-      diag("renderer: " + message);
-    });
     try {
       await win.webContents.insertCSS(makeCss());
       diag("css injected");
@@ -2891,14 +2915,16 @@ app.whenReady().then(() => {
 });
 
 app.on("before-quit", () => {
-  // Close the subtitle window == run 停止早耳.bat: stop the transcribe
-  // server unconditionally, whether we spawned it on startup or it was
-  // already running (someone started it first, then opened this window).
-  // Only processes whose command line matches "realtime_transcribe" are
-  // killed -- other pythons (MCP servers, etc.) are left alone.
-  diag("before-quit: stopping transcribe servers (停止早耳.bat semantics)");
+  // Only stop the transcribe server that THIS window spawned. A server that
+  // was already running (e.g. started by 启动早耳.bat or another instance) is
+  // left untouched.
   closePanel();
-  serverKillSync();
+  if (spawnedServerPid !== null) {
+    diag("before-quit: stopping spawned server pid=" + spawnedServerPid);
+    killPidSync(spawnedServerPid);
+  } else {
+    diag("before-quit: no spawned server to stop");
+  }
 });
 
 app.on("will-quit", () => {

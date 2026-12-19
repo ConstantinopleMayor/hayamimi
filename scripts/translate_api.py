@@ -37,6 +37,7 @@ import json
 import os
 import re
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -199,26 +200,31 @@ class TranslatorApi:
             self._context_timeout = 60.0
         self._hist: dict[str, deque] = {}       # src_lang -> deque[(src, tr)]
         self._hist_ts: dict[str, float] = {}    # src_lang -> last record time
+        self._hist_lock = threading.Lock()
 
     def _push_history(self, src_lang: str, src: str, tr: str) -> None:
         """Record one confirmed pair; caps itself at context_n entries."""
         if self._context_n <= 0 or not src or not tr:
             return
-        h = self._hist.setdefault(src_lang, deque(maxlen=self._context_n))
-        h.append((src, tr))
-        self._hist_ts[src_lang] = time.monotonic()
+        with self._hist_lock:
+            h = self._hist.setdefault(src_lang, deque(maxlen=self._context_n))
+            h.append((src, tr))
+            self._hist_ts[src_lang] = time.monotonic()
 
     def _history(self, src_lang: str) -> list:
         """The pairs to replay, or [] once the topic gap elapsed."""
-        if self._context_n <= 0 or src_lang not in self._hist:
+        if self._context_n <= 0:
             return []
-        if self._context_timeout > 0:
-            last = self._hist_ts.get(src_lang, 0.0)
-            if time.monotonic() - last > self._context_timeout:
-                self._hist.pop(src_lang, None)
-                self._hist_ts.pop(src_lang, None)
+        with self._hist_lock:
+            if src_lang not in self._hist:
                 return []
-        return list(self._hist.get(src_lang, []))
+            if self._context_timeout > 0:
+                last = self._hist_ts.get(src_lang, 0.0)
+                if time.monotonic() - last > self._context_timeout:
+                    self._hist.pop(src_lang, None)
+                    self._hist_ts.pop(src_lang, None)
+                    return []
+            return list(self._hist.get(src_lang, []))
 
     # -- internals ----------------------------------------------------------
 

@@ -11,7 +11,8 @@ weights** -- one of them is share-alike, not permissive.
 
 | Model (dir under `models/`) | Publisher | License | Source |
 |---|---|---|---|
-| `sherpa-onnx-zipformer-ja-en-reazonspeech-2025-01-17` (ReazonSpeech k2 Zipformer, ja) | Reazon Human Interaction Lab | Apache-2.0 | [reazon-research/reazonspeech-k2-v2](https://huggingface.co/reazon-research/reazonspeech-k2-v2), packaged by [k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models) |
+| `sherpa-onnx-zipformer-ja-en-reazonspeech-2025-01-17` (ReazonSpeech k2 Zipformer, ja default) | Reazon Human Interaction Lab | Apache-2.0 | [reazon-research/reazonspeech-k2-v2](https://huggingface.co/reazon-research/reazonspeech-k2-v2), packaged by [k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models) |
+| `sherpa-onnx-nemo-parakeet-tdt_ctc-0.6b-ja-35000-int8` (Parakeet ja, optional manual/fallback ja tier) | NVIDIA NeMo (trained on ReazonSpeech data) | CC-BY-4.0 | packaged by [k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models) |
 | `sherpa-onnx-paraformer-zh-2024-03-09` (Paraformer-zh, Mandarin bilingual zh+en, zh) | Alibaba DAMO Academy / FunASR | Apache-2.0 | [FunASR](https://github.com/modelscope/FunASR) (ModelScope `speech_paraformer-large_asr_nat-zh-cn-16k-common-vocab8358`), packaged by k2-fsa/sherpa-onnx |
 | `sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17` (SenseVoice small, ko/yue) | Alibaba / FunAudioLLM | Apache-2.0 (code) + FunASR Model Open Source License Agreement (official weights; permits commercial use with attribution) | [FunAudioLLM/SenseVoice](https://github.com/FunAudioLLM/SenseVoice), packaged by k2-fsa/sherpa-onnx |
 | `sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8` (Parakeet TDT 0.6B v3, en + 24 EU langs) | NVIDIA | CC-BY-4.0 | [nvidia/parakeet-tdt-0.6b-v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), packaged by k2-fsa/sherpa-onnx |
@@ -26,6 +27,7 @@ weights** -- one of them is share-alike, not permissive.
 | Model (dir under `models/`) | Publisher | License | Source |
 |---|---|---|---|
 | `punct-ja-4class-permissive` (Japanese punctuation restoration, 、。？！ 4-class -- replaces the retired mojicast 2-class model) | Base model: sbintuitions (modernbert-ja-30m, MIT); fine-tune data: FineWeb-2 jpn_Jpan (**ODC-By 1.0 -- attribution required**); ONNX export + trained head: oboroge0 (hayamimi) | MIT (weights); training data ODC-By 1.0 | [sbintuitions/modernbert-ja-30m](https://huggingface.co/sbintuitions/modernbert-ja-30m), [HuggingFaceFW/fineweb-2](https://huggingface.co/datasets/HuggingFaceFW/fineweb-2), export: [oboroge0/hayamimi-punct-ja-4class](https://huggingface.co/oboroge0/hayamimi-punct-ja-4class) |
+| `sherpa-onnx-punct-ct-transformer-zh-en-vocab272727-2024-04-12-int8` (Chinese/English punctuation restoration, CT-Transformer int8) | Alibaba DAMO Academy / FunASR | MIT (ModelScope / FunASR) | [FunASR](https://github.com/modelscope/FunASR), packaged by [k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx/releases/tag/punctuation-models) |
 | *(retired)* `mojicast-punct-onnx` (old 2-class Japanese punctuation, 、。 only) | Base models: Tohoku NLP + bobfromjapan; ONNX export: Mojicast (ishiki-emo) | Apache-2.0 | [tohoku-nlp/bert-base-japanese-char-v3](https://huggingface.co/tohoku-nlp/bert-base-japanese-char-v3), [bobfromjapan/bert_japanese_punctuation](https://huggingface.co/bobfromjapan/bert_japanese_punctuation), export: [ishiki-emo/mojicast-punct-onnx](https://huggingface.co/ishiki-emo/mojicast-punct-onnx) -- superseded by `punct-ja-4class-permissive`; safe to delete from existing installs (364 MB) |
 | `mojicast-m2m100-ct2` (M2M-100 418M, ja->zh/ko translation) | Meta AI (base model); CTranslate2 conversion: Mojicast (ishiki-emo) | MIT | [facebook/m2m100_418M](https://huggingface.co/facebook/m2m100_418M), conversion: [ishiki-emo/mojicast-m2m100-ct2](https://huggingface.co/ishiki-emo/mojicast-m2m100-ct2) |
 | `mojicast-fugumt-ja-en-ct2` (FuguMT, ja->en translation) | staka (base model); CTranslate2 conversion: Mojicast (ishiki-emo) | **CC BY-SA 4.0 (share-alike)** | [staka/fugumt-ja-en](https://huggingface.co/staka/fugumt-ja-en), conversion: [ishiki-emo/mojicast-fugumt-ja-en-ct2](https://huggingface.co/ishiki-emo/mojicast-fugumt-ja-en-ct2) |
@@ -50,7 +52,6 @@ evaluation -- `asr_engine.py`'s routing does not use them.
 
 | Model (dir under `models/`) | Publisher | License | Source |
 |---|---|---|---|
-| `sherpa-onnx-nemo-parakeet-tdt_ctc-0.6b-ja-35000-int8` | NVIDIA NeMo (trained on ReazonSpeech data) | CC-BY-4.0 | packaged by k2-fsa/sherpa-onnx (`asr-models` release) |
 | `sherpa-onnx-zipformer-korean-2024-06-24` | k2-fsa / Zipformer (Korean) | Apache-2.0 | [k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models) |
 
 ## Python runtime dependencies

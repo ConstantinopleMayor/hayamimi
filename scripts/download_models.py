@@ -5,15 +5,17 @@ Idempotent: any model whose target already exists is skipped, so re-running
 this after an interrupted download only fetches what's missing.
 
 Two model sets:
-  --minimal   ja/en core only: ReazonSpeech (ja), whisper-tiny (LID + en
-              fallback via VAD), Silero VAD, Japanese punctuation. ~1.1 GB.
+  --minimal   ja/en core only: ReazonSpeech (ja default tier), whisper-tiny
+              (LID + en fallback via VAD), Silero VAD, Japanese punctuation.
+              ~1.1 GB.
   (default)   Everything the runtime routing in asr_engine.py can reach:
-              minimal + zh/ko/yue/multilingual-EU/1600-language-fallback ASR,
-              speaker embeddings, and ja->en/zh/ko translation. ~3.1 GB.
+              minimal + optional Parakeet ja, zh/ko/yue/Parakeet v2/
+              multilingual-EU/1600-language-fallback ASR, speaker embeddings,
+              and ja->en/zh/ko translation. ~4.1 GB.
 
-Add --eval-baselines to additionally fetch two extra models that are only
-used as comparison baselines by scripts/eval_accuracy.py and
-scripts/make_realset_zhko.py (not used by the live pipeline). ~1 GB more.
+Add --eval-baselines to additionally fetch one extra model that is only
+used as a comparison baseline by scripts/eval_accuracy.py and
+scripts/make_realset_zhko.py (not used by the live pipeline).
 
 All models are pulled from their original publishers (via k2-fsa/sherpa-onnx's
 GitHub release mirrors, or directly from Hugging Face). See
@@ -87,6 +89,9 @@ def download_file(url: str, dest_path: str, label: str) -> None:
     _download_to(url, dest_path)
 
 
+_EXTRACT_KWARGS = {"filter": "data"} if hasattr(tarfile, "data_filter") else {}
+
+
 def download_and_extract_tarbz2(url: str, dest_dir: str, label: str) -> None:
     """sherpa-onnx release tarball: extracts to a top-level dir matching the
     tarball's basename; we re-home that under models/<dest_dir_name>."""
@@ -105,7 +110,7 @@ def download_and_extract_tarbz2(url: str, dest_dir: str, label: str) -> None:
         # e.g. omnilingual's release name differs from our shorter dir name).
         members = tf.getmembers()
         top = members[0].name.split("/")[0]
-        tf.extractall(MODELS_DIR)
+        tf.extractall(MODELS_DIR, **_EXTRACT_KWARGS)
     extracted = os.path.join(MODELS_DIR, top)
     if extracted != target:
         os.replace(extracted, target)
@@ -144,7 +149,7 @@ def extract_members_only(url: str, dest_dir: str, wanted_basenames: set, label: 
             base = os.path.basename(member.name)
             if base in wanted_basenames:
                 member.name = base
-                tf.extract(member, target)
+                tf.extract(member, target, **_EXTRACT_KWARGS)
                 got.add(base)
     os.remove(tmp)
     missing = wanted_basenames - got
@@ -176,22 +181,22 @@ def download_hf_repo(repo: str, dest_dir: str, label: str, ignore_patterns=None)
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--minimal", action="store_true",
-                     help="only download the ja/en core (~1.1GB): ReazonSpeech, whisper-tiny, "
-                          "Silero VAD, Japanese punctuation. Skips zh/ko/yue/EU/omnilingual "
-                          "ASR, speaker embeddings, and translation models.")
+                     help="only download the ja/en core (~1.1GB): ReazonSpeech, "
+                          "whisper-tiny, Silero VAD, Japanese punctuation. Skips Parakeet ja, "
+                          "zh/ko/yue/Parakeet v2/EU/omnilingual ASR, speaker embeddings, and "
+                          "translation models.")
     ap.add_argument("--eval-baselines", action="store_true",
-                     help="also download 2 extra models (~1GB) used only by scripts/eval_accuracy.py "
-                          "and scripts/make_realset_zhko.py as comparison baselines -- not needed "
+                     help="also download one extra model used only by scripts/eval_accuracy.py "
+                          "and scripts/make_realset_zhko.py as a comparison baseline -- not needed "
                           "to run realtime_transcribe.py.")
     ap.add_argument("--en-parakeet-v2", action="store_true",
-                     help="also download the opt-in en-only Parakeet TDT v2 tier (~460MB, "
-                          "built-in punctuation+capitalization; enable with --en-tier v2, "
-                          "upstream #57). Not part of the default download set.")
+                     help="also download the en-only Parakeet TDT v2 tier (~460MB) when using "
+                          "--minimal (already included in the default full download).")
     args = ap.parse_args()
 
     os.makedirs(MODELS_DIR, exist_ok=True)
 
-    total_gb = "~1.1GB" if args.minimal else ("~4.1GB" if args.eval_baselines else "~3.1GB")
+    total_gb = "~1.1GB" if args.minimal else ("~4.4GB" if args.eval_baselines else "~4.1GB")
     print(f"hayamimi model download: this will fetch {total_gb} into {MODELS_DIR}")
     print("(see THIRD_PARTY_NOTICES.md for each model's license)\n")
 
@@ -199,7 +204,7 @@ def main():
     download_and_extract_tarbz2(
         f"{GITHUB_RELEASES}/{ASR_TAG}/sherpa-onnx-zipformer-ja-en-reazonspeech-2025-01-17.tar.bz2",
         "sherpa-onnx-zipformer-ja-en-reazonspeech-2025-01-17",
-        "ReazonSpeech k2 Zipformer (ja, primary ASR route)")
+        "ReazonSpeech k2 Zipformer (ja default tier)")
 
     download_and_extract_tarbz2(
         f"{GITHUB_RELEASES}/{ASR_TAG}/sherpa-onnx-whisper-tiny.tar.bz2",
@@ -222,11 +227,21 @@ def main():
         ignore_patterns=["*.safetensors", "punct_4class.onnx"])
 
     if args.minimal:
-        print("\n--minimal done. zh/ko/yue/EU/omnilingual ASR, speaker labels, and "
+        if args.en_parakeet_v2:
+            download_and_extract_tarbz2(
+                f"{GITHUB_RELEASES}/{ASR_TAG}/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2",
+                "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8",
+                "Parakeet TDT 0.6B v2 (en-only, --en-tier v2)")
+        print("\n--minimal done. Optional ja/zh/ko/yue/EU/omnilingual ASR, speaker labels, and "
               "translation are unavailable until you re-run without --minimal.")
         return
 
     # --- full multilingual routing ---
+    download_and_extract_tarbz2(
+        f"{GITHUB_RELEASES}/{ASR_TAG}/sherpa-onnx-nemo-parakeet-tdt_ctc-0.6b-ja-35000-int8.tar.bz2",
+        "sherpa-onnx-nemo-parakeet-tdt_ctc-0.6b-ja-35000-int8",
+        "Parakeet ja (optional Japanese tier)")
+
     # Mandarin bilingual zh+en (vocab8358) -- the zh ASR model asr_engine.py
     # routes to. NOT the 2025-10-07 fine-tune: that one is 四川话/川渝方言
     # and shreds unseen English into single spaced letters ("d e p c k")
@@ -283,24 +298,19 @@ def main():
         "mojicast-fugumt-ja-en-ct2",
         "FuguMT CTranslate2 (ja->en translation, CC BY-SA 4.0 -- see THIRD_PARTY_NOTICES.md)")
 
-    if args.en_parakeet_v2:
-        download_and_extract_tarbz2(
-            f"{GITHUB_RELEASES}/{ASR_TAG}/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2",
-            "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8",
-            "Parakeet TDT 0.6B v2 (en-only, opt-in --en-tier v2)")
+    download_and_extract_tarbz2(
+        f"{GITHUB_RELEASES}/{ASR_TAG}/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2",
+        "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8",
+        "Parakeet TDT 0.6B v2 (en-only, default --en-tier v2)")
 
     if args.eval_baselines:
-        download_and_extract_tarbz2(
-            f"{GITHUB_RELEASES}/{ASR_TAG}/sherpa-onnx-nemo-parakeet-tdt_ctc-0.6b-ja-35000-int8.tar.bz2",
-            "sherpa-onnx-nemo-parakeet-tdt_ctc-0.6b-ja-35000-int8",
-            "Parakeet tdt_ctc 0.6B ja (eval baseline only)")
-
         download_and_extract_tarbz2(
             f"{GITHUB_RELEASES}/{ASR_TAG}/sherpa-onnx-zipformer-korean-2024-06-24.tar.bz2",
             "sherpa-onnx-zipformer-korean-2024-06-24",
             "Zipformer Korean (eval baseline only)")
 
-    print("\nDone. Run `python scripts/realtime_transcribe.py --wav testdata/ja_test.wav` to smoke-test.")
+    print("\nDone. Run `python scripts/realtime_transcribe.py --serve 8833` "
+          "(or add `--input speaker` on Windows) to smoke-test.")
 
 
 if __name__ == "__main__":

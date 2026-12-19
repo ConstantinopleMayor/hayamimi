@@ -26,3 +26,18 @@ jobs:
           done
           exit 1
       - run: python -m pytest tests -q
+
+  desktop-syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Check desktop-subtitle JS syntax
+        run: |
+          node --check desktop-subtitle/main.js
+          node --check desktop-subtitle/preload.js
+          node --check desktop-subtitle/preload-panel.js
+          node --check desktop-subtitle/tools/make-7z.js
+          node --check desktop-subtitle/tools/publish-flat.js

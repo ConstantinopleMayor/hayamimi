@@ -3,7 +3,7 @@
 Piper-style tiered catalog: a whisper-tiny spoken-language identifier routes
 each audio segment to the best model for that language.
 
-  tier 0  ja                   -> ReazonSpeech k2 zipformer (best real-speech ja, fastest)
+  tier 0  ja                   -> ReazonSpeech (auto; Parakeet ja selectable manually)
   tier 1  zh                   -> Paraformer-zh (best real-speech zh)
   tier 1  ko/yue               -> SenseVoice small
   tier 2  en                   -> Parakeet TDT v2 (en-only; --en-tier v3 for the
@@ -35,6 +35,12 @@ SV_MODEL_DIR = os.path.join(MODELS_DIR, "sherpa-onnx-sense-voice-zh-en-ja-ko-yue
 OMNI_MODEL_DIR = os.path.join(MODELS_DIR, "omnilingual-300m-ctc-int8")
 WHISPER_TINY_DIR = os.path.join(MODELS_DIR, "sherpa-onnx-whisper-tiny")
 RZ_MODEL_DIR = os.path.join(MODELS_DIR, "sherpa-onnx-zipformer-ja-en-reazonspeech-2025-01-17")
+JA_PARAKEET_MODEL_DIR = os.path.join(
+    MODELS_DIR, "sherpa-onnx-nemo-parakeet-tdt_ctc-0.6b-ja-35000-int8")
+PJA_TIER = "pja"
+AUTO_JA_TIER = "rz"
+JA_FALLBACK_TIER = PJA_TIER
+_STRIP_PJA_NATIVE_PUNCT = True
 # paraformer-zh-2024-03-09: Mandarin bilingual (zh+en, vocab8358) int8 build
 # -- fetched by scripts/download_models.py. The 2025-10-07 fine-tune was
 # 四川话/川渝方言 and shredded unseen English into single spaced letters
@@ -42,10 +48,10 @@ RZ_MODEL_DIR = os.path.join(MODELS_DIR, "sherpa-onnx-zipformer-ja-en-reazonspeec
 # REMOVED, do not reinstall it.
 PARA_ZH_DIR = os.path.join(MODELS_DIR, "sherpa-onnx-paraformer-zh-2024-03-09")
 
-# ReazonSpeech ja-en zipformer: on real broadcast Japanese it beats even
-# whisper-turbo (CER 8.6% vs 13.8%) at RTF 0.02. See docs/EVAL_REAL.md.
-# English goes to v3 instead: rz outputs unpunctuated ALL-CAPS English
-# (WER 1.6% vs v3's 2.5%, but v3's casing/punctuation reads far better).
+# Japanese specialist coverage. Auto mode homes "ja" on ReazonSpeech ja-en
+# zipformer (best measured real-broadcast Japanese model: CER 5.50-6.19% vs
+# Parakeet ja 23.02% on the 15-clip A/B). Parakeet ja stays available as a
+# manual tier and as fallback if ReazonSpeech is absent.
 RZ_LANGS = {"ja"}
 
 # Paraformer-zh beats SenseVoice on real Chinese (CER 5.6% vs 7.5%); the
@@ -71,7 +77,7 @@ MANUAL_OMNI = "omni"
 # names, shared by --model and POST /api/lang-mode; "omni" is the
 # 1600-language generalist. Keep this next to the routing sets so a new
 # tier shows up in one place.
-MANUAL_MODELS = ("pz", "rz", "v2", "sv", "v3", MANUAL_OMNI)
+MANUAL_MODELS = ("pz", "rz", PJA_TIER, "v2", "sv", "v3", MANUAL_OMNI)
 
 # Language -> model migration for lid_mode.json files written by the
 # earlier language-based panel (and for --mode single --lang, which stays
@@ -109,18 +115,19 @@ def guess_lang_from_text(text: str, default: str = "en") -> str:
     return default
 
 
-def tier_for_lang(lang: str, en_tier: str = "v3") -> str:
+def tier_for_lang(lang: str, en_tier: str = "v2") -> str:
     """Model tier `RoutedASR._route` requests for `lang` -- pure, no model
     access (unit-testable, and used by the manual-mode residency policy to
     compute which model to keep BEFORE anything is loaded).
 
-    "en" homes on the en-only v2 by default in the CLI (realtime_transcribe
-    passes --en-tier v2); v3 keeps it on the multilingual model. A missing
-    v2 degrades to v3 through _TIER_FALLBACK. The v2 check deliberately
-    precedes the V3_LANGS membership test (en is in both sets).
+    "ja" homes on the auto Japanese tier (ReazonSpeech); Parakeet ja stays
+    selectable manually and as a fallback when ReazonSpeech is missing. "en"
+    homes on the en-only v2 by default; v3 keeps it on the multilingual model.
+    A missing v2 degrades to v3 through _TIER_FALLBACK. The v2 check
+    deliberately precedes the V3_LANGS membership test (en is in both sets).
     """
     if lang in RZ_LANGS:
-        return "rz"
+        return AUTO_JA_TIER
     if lang in PARA_LANGS:
         return "pz"
     if lang in SV_LANGS:
@@ -131,14 +138,12 @@ def tier_for_lang(lang: str, en_tier: str = "v3") -> str:
         return "v3"
     return "omni"
 
-# Valid values for RoutedASR(en_tier=...) / --en-tier. "v3" (default) keeps
-# "en" on the multilingual Parakeet TDT v3 model alongside the other
-# V3_LANGS. "v2" re-homes "en" on the en-only Parakeet TDT v2 (punctuation +
-# capitalization built in; FLEURS en WER 6.6% vs v3's 10.0%, upstream #57) --
-# opt-in because it adds ~660MB resident once loaded and consumes one
-# --max-resident slot. A missing v2 directory degrades to v3 (see
-# _TIER_FALLBACK), never to rz, so the opt-in can never take the en route
-# down.
+# Valid values for RoutedASR(en_tier=...) / --en-tier. "v2" (default) homes
+# "en" on the en-only Parakeet TDT v2 (punctuation + capitalization built in;
+# FLEURS en WER 6.6% vs v3's 10.0%, upstream #57). "v3" keeps "en" on the
+# multilingual Parakeet TDT v3 model alongside the other V3_LANGS. A missing
+# v2 directory degrades to v3 (see _TIER_FALLBACK), never to rz, so v2 can
+# never take the en route down.
 EN_TIERS = ("v3", "v2")
 
 
@@ -164,6 +169,18 @@ MIN_DECODE_SECONDS = 0.1
 def _find(model_dir: str, pattern: str) -> str:
     hits = glob.glob(os.path.join(model_dir, pattern))
     return hits[0] if hits else ""
+
+
+def _strip_ja_native_punct(text: str) -> str:
+    return text.translate({ord(ch): None for ch in "、。！？!?"})
+
+
+def _build_parakeet_ja(threads: int):
+    return sherpa_onnx.OfflineRecognizer.from_nemo_ctc(
+        model=_find(JA_PARAKEET_MODEL_DIR, "model*.onnx"),
+        tokens=os.path.join(JA_PARAKEET_MODEL_DIR, "tokens.txt"),
+        num_threads=threads,
+    )
 
 
 def _build_reazon(threads: int, hotwords_file: str = "", hotwords_score: float = 2.0):
@@ -587,6 +604,7 @@ def _load_replacements(path: str) -> list[tuple[str, str]]:
 # layer exits the process (not a catchable exception) on an empty model path
 _KEY_FILES = {
     "rz": (RZ_MODEL_DIR, "encoder-*.int8.onnx"),
+    PJA_TIER: (JA_PARAKEET_MODEL_DIR, "model*.onnx"),
     "pz": (PARA_ZH_DIR, "model*.onnx"),
     "sv": (SV_MODEL_DIR, "model*.onnx"),
     "v3": (V3_MODEL_DIR, "encoder*.onnx"),
@@ -602,6 +620,7 @@ def _model_present(name: str) -> bool:
 
 _BUILDERS = {
     "rz": _build_reazon,
+    PJA_TIER: _build_parakeet_ja,
     "pz": _build_paraformer_zh,
     "sv": _build_sense_voice,
     "v3": _build_v3_recognizer,
@@ -609,16 +628,17 @@ _BUILDERS = {
     "omni": _build_omnilingual,
 }
 
-# preload priority when a residency cap is in effect. "v2" is deliberately
-# absent: an opt-in model most sessions never touch (en_tier defaults to
-# "v3"), so it lazy-loads on first use instead of paying its load cost on
-# every session regardless of whether the opt-in feature is on.
+# preload priority when a residency cap is in effect. "v2" lazy-loads on
+# first English utterance (keeping preload bounded under max_resident).
 _PRELOAD_ORDER = ("pz", "sv", "v3", "omni")
 
-# Opt-in tiers that are strict alternatives to a default tier, and the default
-# they must degrade to when missing (consulted by _get_with_fallback before
-# the generic chain). Register every future opt-in tier here.
-_TIER_FALLBACK: dict[str, tuple[str, ...]] = {"v2": ("v3",)}
+# Tier-specific fallbacks consulted by _get_with_fallback before the generic
+# chain. Register every alternative/opt-in tier here.
+_TIER_FALLBACK: dict[str, tuple[str, ...]] = {
+    "v2": ("v3",),
+    "rz": (PJA_TIER,),
+    PJA_TIER: ("rz",),
+}
 
 
 class ModelUnavailable(RuntimeError):
@@ -632,29 +652,31 @@ class ModelUnavailable(RuntimeError):
 class RoutedASR:
     """Lazily loads catalog models and routes each segment by detected language.
 
-    max_resident bounds how many recognizers besides tier-0 ("rz", always kept:
-    it is the ja/en primary and the default draft model) stay in memory; the
-    least recently used one is dropped when the cap would be exceeded.
+    max_resident bounds how many recognizers besides auto mode's Japanese
+    tier-0 (ReazonSpeech, or Parakeet ja when rz is missing) stay in memory;
+    the least recently used one is dropped when the cap would be exceeded.
     """
 
     def __init__(self, threads: int = 4, warmup: bool = True, preload: bool = True,
                  max_resident: int | None = None, punctuate: bool = True,
                  hotwords_file: str = "", replace_file: str = "",
                  lid_switch_confirm: int = 2, dual_confirm: bool = True,
-                 forced_lang: str | None = None, en_tier: str = "v3",
+                 forced_lang: str | None = None, en_tier: str = "v2",
                  forced_model: str | None = None):
         if forced_model is not None and forced_model not in MANUAL_MODELS:
             raise ValueError(f"unknown model '{forced_model}' "
                              f"(choose from {', '.join(MANUAL_MODELS)})")
         self._threads = threads
         self.dual_confirm = dual_confirm  # --mode balanced (default); False = --mode fast
-        self.en_tier = resolve_en_tier(en_tier)  # CLI defaults to v2; v2 opt-out is --en-tier v3
+        self.en_tier = resolve_en_tier(en_tier)  # defaults to v2; opt-out is --en-tier v3
         self.forced_lang = forced_lang    # legacy --mode single --lang: skip all LID/switch logic
         self.forced_model = forced_model  # --mode single --model / panel: pin one model
         self._models: dict[str, object] = {}
         self._last_used: dict[str, float] = {}
         self._max_resident = max_resident
         self._punctuate = punctuate
+        self._punct_ja_ok = bool(punctuate)
+        self._punct_zh_ok = bool(punctuate)
         self._punct = None
         self._punct_zh = None
         self._ko_spacer = None
@@ -677,6 +699,8 @@ class RoutedASR:
         self._unavailable: set[str] = set()  # models missing on disk (--minimal installs)
         self._pending_lang = None   # candidate new language awaiting confirmation
         self._pending_count = 0
+        self._auto_ja_tier = (
+            AUTO_JA_TIER if _model_present(AUTO_JA_TIER) else JA_FALLBACK_TIER)
         self.lid_switch_confirm = lid_switch_confirm  # consecutive detections to accept a switch
         # Bumped whenever the manual-mode residency policy releases models;
         # a load that started before the bump must not re-install its tier
@@ -701,7 +725,7 @@ class RoutedASR:
                 except ModelUnavailable:
                     pass  # --minimal install: first real segment retries the chain
             else:
-                self._decode(self._get("rz"), silence, 16000)
+                self._decode(self._get_with_fallback(AUTO_JA_TIER)[0], silence, 16000)
             if pinned is not None:
                 # Load the pin's punctuation/spacing helper at startup too:
                 # otherwise the first final pays its lazy load (Kiwi ~2.5s,
@@ -730,7 +754,8 @@ class RoutedASR:
             return model
         lang = getattr(self, "forced_lang", None)
         if lang:
-            return tier_for_lang(lang, getattr(self, "en_tier", "v2"))
+            return LEGACY_LANG_MODEL.get(
+                lang, tier_for_lang(lang, getattr(self, "en_tier", "v2")))
         return None
 
     def _spawn_bg(self, target, *args) -> "threading.Thread | None":
@@ -799,7 +824,10 @@ class RoutedASR:
             self._models.clear()
             self._last_used.clear()
             self._punct = None
-            self._punctuate = False     # stops the punct property rebuilding it
+            self._punct_zh = None
+            self._punctuate = False     # stops the punct properties rebuilding them
+            self._punct_ja_ok = False
+            self._punct_zh_ok = False
             self._ko_spacer = None
             self._ko_spacer_ok = False  # ditto for ko_spacer
         self.lid = None
@@ -903,7 +931,8 @@ class RoutedASR:
             self.set_forced_model(None)
             return
         lang = str(lang).lower()
-        self._apply_pinned(tier_for_lang(lang, self.en_tier), lang=lang)
+        tier = LEGACY_LANG_MODEL.get(lang) or tier_for_lang(lang, self.en_tier)
+        self._apply_pinned(tier, lang=lang)
 
     def set_forced_model(self, model: str | None) -> None:
         """Runtime auto/manual model switch (settings panel / --model).
@@ -912,9 +941,9 @@ class RoutedASR:
         manual (model set):
           * forced_model first -- in-flight/live decodes immediately route
             to the pinned model instead of touching LID or SenseVoice probes;
-          * release every recognizer that is not the pinned tier (rz
-            included: it is the default draft model in auto mode but a
-            forced session never drafts through it), plus the LID model and
+          * release every recognizer that is not the pinned tier (the
+            auto-mode Japanese model included: a forced session never drafts
+            through it), plus the LID model and
             any punctuation/spacing helper the pinned model cannot use;
           * warm the pinned tier on a background thread so the first
             utterance doesn't pay the load.
@@ -923,8 +952,9 @@ class RoutedASR:
           * rebuild LID BEFORE clearing the pin, so a concurrent transcribe
             that sees pinned_tier=None can never find self.lid missing
             mid-_identify_lang;
-          * reload the default residency set in the background (rz first,
-            then the regular preload tiers + zh punctuation).
+          * reload the default residency set in the background (the auto
+            Japanese tier first, then the regular preload tiers + zh
+            punctuation).
 
         Memory note: dropping the dict reference is what reclaims the native
         allocations (same mechanism as _evict_if_needed/close); gc.collect()
@@ -965,7 +995,7 @@ class RoutedASR:
         # zh punctuation also restores CJK-dominant omnilingual drafts, so
         # the omnilingual model keeps it too.
         keep_punct_zh = tier in ("pz", MANUAL_OMNI)
-        keep_punct_ja = tier == "rz"
+        keep_punct_ja = tier in ("rz", PJA_TIER)
         # Kiwi only matters for ko output: a SenseVoice model pin can produce
         # ko (keep it), but the legacy yue pin routes to sv without ever
         # emitting ko (release it).
@@ -1012,7 +1042,7 @@ class RoutedASR:
             # another switch won while the model was loading: undo the load
             self._drop_stale(loaded)
             return
-        if tier == "rz":
+        if tier in ("rz", PJA_TIER):
             self.punct
         elif tier in ("pz", MANUAL_OMNI):
             self.punct_zh
@@ -1028,7 +1058,7 @@ class RoutedASR:
         silence = np.zeros(16000, dtype=np.float32)
         loaded = ""
         try:
-            rec, loaded = self._get_with_fallback("rz")
+            rec, loaded = self._get_with_fallback(self._auto_ja_tier)
             self._decode(rec, silence, 16000)
         except ModelUnavailable:
             pass
@@ -1040,20 +1070,20 @@ class RoutedASR:
             return
         if self._punctuate:
             self.punct_zh  # not part of _preload_rest; zh finals want it hot
-        print(f"[models] auto reload done: resident={self.resident_models}",
-              file=sys.stderr)
+        print(f"[models] auto reload done: resident={self.resident_models} "
+              f"(ja={self._auto_ja_tier})", file=sys.stderr)
 
     @property
     def punct(self):
         """Japanese punctuation restorer (BERT ONNX); None if unavailable."""
-        # Manual residency gate: a pinned non-rz session must not lazily
+        # Manual residency gate: a pinned non-ja session must not lazily
         # rebuild what the switch just released.
         pinned = self.pinned_tier
-        if pinned is not None and pinned != "rz":
+        if pinned is not None and pinned not in ("rz", PJA_TIER):
             return None
-        if self._punct is None and self._punctuate:
+        if self._punct is None and self._punctuate and getattr(self, "_punct_ja_ok", True):
             with self._load_lock:
-                if self._punct is None:
+                if self._punct is None and self._punctuate and getattr(self, "_punct_ja_ok", True):
                     try:
                         # the 4-class restorer (、。？！ from one modernbert
                         # model, ~37MB int8, ~3.4ms/line) replaces the old
@@ -1063,7 +1093,7 @@ class RoutedASR:
 
                         self._punct = PunctuatorJa4Class()
                     except Exception:
-                        self._punctuate = False  # missing model/deps: degrade quietly
+                        self._punct_ja_ok = False  # missing model/deps: only disable ja punct
         return self._punct
 
     @property
@@ -1073,15 +1103,15 @@ class RoutedASR:
         pinned = self.pinned_tier
         if pinned is not None and pinned not in ("pz", MANUAL_OMNI):
             return None
-        if self._punct_zh is None and self._punctuate:
+        if self._punct_zh is None and self._punctuate and getattr(self, "_punct_zh_ok", True):
             with self._load_lock:
-                if self._punct_zh is None:
+                if self._punct_zh is None and self._punctuate and getattr(self, "_punct_zh_ok", True):
                     try:
                         from punct_zh import PunctuatorZh
 
                         self._punct_zh = PunctuatorZh()
                     except Exception:
-                        self._punctuate = False  # missing model/deps: degrade quietly
+                        self._punct_zh_ok = False  # missing model/deps: only disable zh punct
         return self._punct_zh
 
     @property
@@ -1173,9 +1203,10 @@ class RoutedASR:
             "no ASR models found under models/ -- run scripts/download_models.py")
 
     def _evict_if_needed(self, incoming: str):
-        if self._max_resident is None or incoming == "rz":
+        auto_ja = getattr(self, "_auto_ja_tier", AUTO_JA_TIER)
+        if self._max_resident is None or incoming == auto_ja:
             return
-        resident = [n for n in self._models if n != "rz"]
+        resident = [n for n in self._models if n != auto_ja]
         if len(resident) < self._max_resident:
             return
         victim = min(resident, key=lambda n: self._last_used.get(n, 0.0))
@@ -1284,7 +1315,7 @@ class RoutedASR:
 
         A language pin (legacy --lang) already knows its tag and takes the
         old route-by-language path; a model pin only forces the decoder, so
-        pz/rz/v2 imply zh/ja/en while Sv/V3/Omni self-detect (SenseVoice's
+        pz/v2 imply zh/en; rz/pja imply ja, while Sv/V3/Omni self-detect (SenseVoice's
         <|xx|> tag, or a script guess for V3/Omni). The tag only drives
         ITN/translation/postprocessing; choosing SenseVoice for Chinese is
         therefore valid and keeps SenseVoice's own punctuation.
@@ -1300,7 +1331,7 @@ class RoutedASR:
             else:
                 lang = guess_lang_from_text(text, "en")
             return text, lang, actual
-        lang = {"pz": "zh", "rz": "ja", "v2": "en"}.get(actual)
+        lang = {"pz": "zh", "rz": "ja", PJA_TIER: "ja", "v2": "en"}.get(actual)
         if lang is None:
             # requested tier was missing and fell back to a multilingual one
             text, _reported = self._decode_full(rec, samples, sample_rate)
@@ -1310,11 +1341,12 @@ class RoutedASR:
     def _draft_punct(self, text: str, lang: str | None, tier: str) -> str:
         """Draft-text punctuation for the tiers that emit bare text.
 
-        pz (Paraformer-zh) and rz (ReazonSpeech ja) produce unpunctuated
-        output; SenseVoice / V3 do their own. Finals get punctuation restored
-        in transcribe(); drafts did not -- a pauseless speaker watched a
+        pz (Paraformer-zh), rz (ReazonSpeech ja) and pja (Parakeet ja)
+        produce unpunctuated output after pja's native marks are stripped;
+        SenseVoice / V3 do their own. Finals get punctuation restored in
+        transcribe(); drafts did not -- a pauseless speaker watched a
         punctuation-free pile grow for the whole segment. Only the
-        known-language pz/rz draft paths are restored here (the generic
+        known-language pz/rz/pja draft paths are restored here (the generic
         fallback path's language is unknown, so its text is left alone).
         The trailing end-mark a punctuator appends to unfinished text is
         stripped by run_stream's strip_draft_tail_marks() -- one place for
@@ -1334,7 +1366,9 @@ class RoutedASR:
         try:
             if lang == "zh" and tier == "pz" and self.punct_zh is not None:
                 return normalize_zh_spaces(self.punct_zh.restore(text))
-            if lang == "ja" and tier == "rz" and self.punct is not None:
+            if lang == "ja" and tier in ("rz", PJA_TIER) and self.punct is not None:
+                if tier == PJA_TIER and _STRIP_PJA_NATIVE_PUNCT:
+                    text = _strip_ja_native_punct(text)
                 return self.punct.restore(text)
             if (tier == "omni" and self.punct_zh is not None
                     and _cjk_dominant(text)):
@@ -1351,7 +1385,7 @@ class RoutedASR:
         Prefers the caller's early-LID hint for THIS utterance (so drafts
         switch language as soon as the mid-utterance LID fires, ~2s in);
         otherwise falls back to the session's sticky language. Without
-        either, the tier-0 ja/en model drafts. Fixes Korean drafts staying
+        either, the tier-0 Japanese model drafts. Fixes Korean drafts staying
         blank after an English section (the sticky en model returns nothing
         for Korean speech).
 
@@ -1396,15 +1430,18 @@ class RoutedASR:
         try:
             sv_text, sv_tag = self._decode_full(self._get("sv"), samples, sample_rate)
         except ModelUnavailable:
-            rec = self._get_with_fallback("rz")[0]
-            self.last_partial_source = "rz"
-            return self._replace(self._decode(rec, samples, sample_rate))
+            rec, actual = self._get_with_fallback(AUTO_JA_TIER)
+            self.last_partial_source = actual
+            return self._draft_punct(
+                self._replace(self._decode(rec, samples, sample_rate)), "ja", actual)
         if "ja" in sv_tag:
             try:
-                rz_text = self._decode(self._get("rz"), samples, sample_rate)
-                if rz_text.strip():
-                    self.last_partial_source = "rz"
-                    return self._draft_punct(self._replace(rz_text), "ja", "rz")
+                rec, actual = self._get_with_fallback(AUTO_JA_TIER)
+                ja_text = self._decode(rec, samples, sample_rate)
+                if ja_text.strip():
+                    self.last_partial_source = actual
+                    return self._draft_punct(
+                        self._replace(ja_text), "ja", actual)
             except ModelUnavailable:
                 pass
         self.last_partial_source = "sv"
@@ -1682,9 +1719,10 @@ class RoutedASR:
                         lang, tier, text = "zh", "pz", (text3 if text3.strip() else text2)
                         text_source = "pz" if text3.strip() else "sv"
                     elif "ja" in sv_lang:
-                        text3 = self._decode(self._get_with_fallback("rz")[0], samples, sample_rate)
-                        lang, tier, text = "ja", "rz", (text3 if text3.strip() else text2)
-                        text_source = "rz" if text3.strip() else "sv"
+                        rec3, actual = self._get_with_fallback(AUTO_JA_TIER)
+                        text3 = self._decode(rec3, samples, sample_rate)
+                        lang, tier, text = "ja", actual, (text3 if text3.strip() else text2)
+                        text_source = actual if text3.strip() else "sv"
                     elif "ko" in sv_lang:
                         lang, tier, text = "ko", "sv", text2
                         text_source = "sv"
@@ -1713,6 +1751,9 @@ class RoutedASR:
         # Keep the pre-punctuation text for the sentence buffer: when the
         # held tail and the next segment are re-punctuated together, CT must
         # see raw text, not a string with a terminal period already appended.
+        if (text_source == PJA_TIER and _STRIP_PJA_NATIVE_PUNCT
+                and lang == "ja" and self.punct is not None):
+            text = _strip_ja_native_punct(text)
         raw_text = text
         if lang == "ja" and text.strip() and self.punct is not None:
             try:

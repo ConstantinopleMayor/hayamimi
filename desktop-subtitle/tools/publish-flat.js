@@ -19,9 +19,9 @@ const manifest = path.join(appDir, ".published-flat.json");
 
 // never publish over / delete these
 const KEEP = new Set([
-  "main.js", "preload.js", "package.json", "package-lock.json",
+  "main.js", "preload.js", "preload-panel.js", "package.json", "package-lock.json",
   ".gitignore", ".published-flat.json", "tools", "dist", "node_modules",
-  "启动早耳.bat", "停止早耳.bat", "start_desktop_subtitle.ps1",
+  "启动早耳.bat", "停止早耳.bat", "dev_test.bat", "start_desktop_subtitle.ps1",
 ]);
 
 const log = (m) => console.log("[publish-flat] " + m);
