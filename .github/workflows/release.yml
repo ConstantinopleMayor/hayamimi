@@ -1,5 +1,8 @@
 name: release
 on:
+  push:
+    tags:
+      - "v*"
   workflow_dispatch:
     inputs:
       tag:
@@ -9,7 +12,17 @@ on:
 permissions:
   contents: write
 jobs:
+  placeholder-release:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create Release without archives
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+
   subtitle-exe:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
